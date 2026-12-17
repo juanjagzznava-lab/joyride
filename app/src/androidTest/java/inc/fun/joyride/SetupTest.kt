@@ -87,14 +87,14 @@ class SetupTest {
                 return Rect(0, lastBaseline, view.width, view.height).also { offsetDescendantRectToMyCoords(view, it) }
             }
             val welcome = WelcomeView(context, false) {}
-            val signIn = SetupView(context, false, {}, {}, {}).apply { show("ChatGPT", "", "Sign in with ChatGPT") }
-            val access = SetupView(context, true, {}, {}, {}).apply { show("Apps", "", "Enable app access", true) }
+            val signIn = SetupView(context, false, {}, {}, {}).apply { show("ChatGPT", "", "Iniciar sesión con ChatGPT") }
+            val access = SetupView(context, true, {}, {}, {}).apply { show("Apps", "", "Permitir acceso a las apps", true) }
             val home = HomeView(context, {}, {}, {})
-            val next = welcome.footer("Next")
+            val next = welcome.footer("Siguiente")
             assertEquals(height - context.dp(24), next.bottom)
-            assertEquals(next, signIn.footer("Sign in with ChatGPT"))
-            assertEquals(next, access.footer("Skip for now"))
-            assertEquals(welcome.footer("Drag the blue dot to open the package").top,
+            assertEquals(next, signIn.footer("Iniciar sesión con ChatGPT"))
+            assertEquals(next, access.footer("Omitir por ahora"))
+            assertEquals(welcome.footer("Arrastra el punto azul para abrir el sobre").top,
                 home.footer(context.getString(R.string.home_credit)).top)
         }
     }
@@ -106,7 +106,7 @@ class SetupTest {
                 override fun startActivity(intent: Intent) { opened = intent }
             }
             val credit = HomeView(host, {}, {}, {}).descendants().filterIsInstance<TextView>()
-                .single { it.text.toString() == "An experiment by fun.inc\nNot affiliated with OpenAI" }
+                .single { it.text.toString() == "Un experimento de fun.inc\nNo está afiliado a OpenAI" }
             val text = credit.text as Spanned
             val link = credit.urls.single()
             assertEquals("fun.inc", text.toString().substring(text.getSpanStart(link), text.getSpanEnd(link)))
@@ -120,12 +120,12 @@ class SetupTest {
     @Test fun openingThePackageSurvivesRecreationAndRequiresSignIn() = withSetup(false, false) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { a ->
-                val pouch = a.controls().single { it.contentDescription == "Open the foil pouch to meet Joy" }
+                val pouch = a.controls().single { it.contentDescription == "Abre el sobre para conocer a Joy" }
                 assertTrue(pouch.performClick())
             }
             scenario.recreate()
-            scenario.awaitText("Hi, I'm Joy.")
-            val sentence = "You can ask me to do anything on your phone and I can do it really, really fast."
+            scenario.awaitText("Hola, soy Joy.")
+            val sentence = "Puedes pedirme que haga lo que sea en tu teléfono y lo hago muy, muy rápido."
             scenario.awaitText(sentence)
             scenario.onActivity { a ->
                 val text = a.controls().filterIsInstance<TextView>().single { it.text.toString() == sentence }.text as Spanned
@@ -134,11 +134,11 @@ class SetupTest {
                 assertEquals(sentence.length, text.getSpanEnd(glow))
                 a.button("Next").performClick()
                 // The sign-in page enters immediately instead of waiting for another GL animation.
-                assertTrue(a.button("Sign in with ChatGPT").isShown)
+                assertTrue(a.button("Iniciar sesión con ChatGPT").isShown)
             }
             scenario.awaitText("I'm powered by ChatGPT")
-            scenario.awaitText("While in use, Joyride shares microphone and screen input with ChatGPT.")
-            scenario.awaitText("Sign in with ChatGPT")
+            scenario.awaitText("Mientras lo usas, Joyride comparte tu micrófono y tu pantalla con ChatGPT.")
+            scenario.awaitText("Iniciar sesión con ChatGPT")
             scenario.onActivity { a ->
                 val signIn = a.controls().filterIsInstance<SetupView>().single()
                 assertEquals(1, signIn.descendants().filterIsInstance<Button>().count { it.isShown })
@@ -157,9 +157,9 @@ class SetupTest {
                 val texts = home.descendants().filterIsInstance<TextView>().map { it.text.toString() }.toList()
                 assertTrue(context.getString(R.string.skydive_access_title) in texts)
                 assertTrue(context.getString(R.string.switch_account) in texts)
-                assertTrue("Join our Discord" in texts)
+                assertTrue("Únete a nuestro Discord" in texts)
                 assertFalse("Back to home" in texts)
-                assertTrue(home.descendants().none { it is Button && it.text == "Start" && it.parent is View &&
+                assertTrue(home.descendants().none { it is Button && it.text == "Iniciar" && it.parent is View &&
                     (it.parent as View).visibility == View.VISIBLE })
             }
             checkHome()
@@ -173,22 +173,22 @@ class SetupTest {
         assumeFalse(SkydiveWindows.instance != null)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.awaitText("I can use any app you ask me to")
-            scenario.awaitText("Turn on Joyride Controls to let Joy use any apps you have installed.")
-            scenario.onActivity { it.button("Skip for now").performClick() }
-            scenario.awaitText("Start")
+            scenario.awaitText("Activa Controles de Joyride para que Joy pueda usar las apps que tienes instaladas.")
+            scenario.onActivity { it.button("Omitir por ahora").performClick() }
+            scenario.awaitText("Iniciar")
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { a ->
                 assertTrue(setup.getBoolean("finished", false))
                 assertEquals(1, a.controls().filterIsInstance<Button>().count())
                 assertTrue(a.controls().none { it is EditText })
-                val start = a.button("Start")
+                val start = a.button("Iniciar")
                 assertEquals("Start Joyride with voice", start.contentDescription)
                 assertTrue(start.isLongClickable)
                 start.performClick()
-                assertTrue(a.button("Enable app access").isEnabled)
-                a.button("Skip for now").performClick()
-                assertTrue(a.button("Start").isEnabled)
+                assertTrue(a.button("Permitir acceso a las apps").isEnabled)
+                a.button("Omitir por ahora").performClick()
+                assertTrue(a.button("Iniciar").isEnabled)
             }
         }
     }
@@ -198,7 +198,7 @@ class SetupTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { a ->
                     val anchor = a.controls().single { it.contentDescription == "More options" }
-                    if (longPress) assertTrue(a.button("Start").performLongClick())
+                    if (longPress) assertTrue(a.button("Iniciar").performLongClick())
                     else assertTrue(anchor.performClick())
                 }
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -281,10 +281,10 @@ class SetupTest {
                 StartWidget.views(a).reapply(a, widget)
                 assertTrue(widget.performClick())
             }
-            scenario.awaitText("Enable app access")
-            scenario.onActivity { it.button("Skip for now").performClick() }
+            scenario.awaitText("Permitir acceso a las apps")
+            scenario.onActivity { it.button("Omitir por ahora").performClick() }
             scenario.recreate()
-            scenario.onActivity { assertTrue(it.button("Start").isEnabled) }
+            scenario.onActivity { assertTrue(it.button("Iniciar").isEnabled) }
         }
     }
 }

@@ -1,0 +1,75 @@
+name: APK en español
+
+on:
+  push:
+    branches: [espanol-seguro]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Pruebas de JavaScript
+        run: node --test tests/*.test.mjs
+
+      - name: SDK de Android (licencias y plataforma 37)
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > /dev/null
+          "$sdk" "platforms;android-37" "build-tools;37.0.0" || echo "Gradle bajará lo que falte"
+
+      - name: Llave de firma nueva (solo vive en este run)
+        run: |
+          pw=$(openssl rand -hex 24)
+          echo "::add-mask::$pw"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/release.p12" -storetype PKCS12 \
+            -alias skydroid -keyalg RSA -keysize 4096 -validity 10000 \
+            -dname "CN=Joyride ES" -storepass "$pw" -keypass "$pw"
+          echo "SKYDROID_STORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          echo "SKYDROID_PASSWORD=$pw" >> "$GITHUB_ENV"
+
+      - name: Pruebas unitarias
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Compilar APK firmado
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Verificar firma y sacar sha256
+        run: |
+          out=app/build/outputs/apk/release
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs "$out/app-release.apk"
+          mkdir -p entrega
+          cp "$out/app-release.apk" entrega/joyride-es.apk
+          (cd entrega && sha256sum joyride-es.apk | tee joyride-es.apk.sha256)
+          echo "### sha256" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat entrega/joyride-es.apk.sha256 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/release.p12"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joyride-es
+          path: entrega/
+          retention-days: 30
+
+      - name: Lint (informativo)
+        if: always()
+        continue-on-error: true
+        run: ./gradlew --no-daemon lintRelease

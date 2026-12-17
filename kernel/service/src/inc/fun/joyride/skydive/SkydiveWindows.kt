@@ -136,12 +136,25 @@ private fun AccessibilityNodeInfo.isNavigationPanel(): Boolean {
     return false
 }
 
+internal val protectedApps = setOf(
+    "com.android.settings",                     // Ajustes (también en Samsung)
+    "com.android.vending",                      // Google Play
+    "com.sec.android.app.samsungapps",          // Galaxy Store
+    "com.google.android.gms",                   // Cuenta de Google, contraseñas y pagos de Google
+    "com.samsung.android.samsungpass",          // Samsung Pass
+    "com.samsung.android.spay",                 // Samsung Wallet
+    "com.google.android.apps.walletnfcrel",     // Google Wallet
+)
+
 internal fun navigationAllowed(type: Int, pkg: String, root: AccessibilityNodeInfo?): Boolean {
     if (type != AccessibilityWindowInfo.TYPE_APPLICATION && type != AccessibilityWindowInfo.TYPE_SYSTEM) return false
     return when (pkg) {
         "com.android.systemui" -> root?.isNavigationPanel() == true
         "com.android.permissioncontroller", "com.google.android.permissioncontroller",
         "com.android.packageinstaller", "com.google.android.packageinstaller" -> false
+        // Hardening: Joy cannot change system settings, install or buy apps, or touch
+        // accounts, saved passwords or wallets. Remove a name here to allow it again.
+        in protectedApps -> false
         else -> type == AccessibilityWindowInfo.TYPE_APPLICATION
     }
 }

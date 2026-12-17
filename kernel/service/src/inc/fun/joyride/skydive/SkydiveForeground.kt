@@ -25,7 +25,7 @@ class SkydiveForeground : android.app.Service() {
         .use { it.readText() }) }
     private val transport get() = timing.getJSONObject("transport")
     val handshake get() = transport.getInt("skydiveHandshakeMs")
-    private val deadline = Runnable { end("Connection timed out") }
+    private val deadline = Runnable { end(getString(R.string.end_connection_timeout)) }
     private val start = SystemClock.elapsedRealtime()
     private lateinit var ax: SkydiveWindows
     private lateinit var screen: Rect
@@ -44,7 +44,7 @@ class SkydiveForeground : android.app.Service() {
     @Volatile var generation = -1L
         private set
     private val locked = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = end("Screen locked")
+        override fun onReceive(context: Context, intent: Intent) = end(getString(R.string.end_screen_locked))
     }
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -60,7 +60,7 @@ class SkydiveForeground : android.app.Service() {
         manager.createNotificationChannel(NotificationChannel("session", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val note = Notification.Builder(this, "session").setSmallIcon(R.drawable.notification_cursor)
-            .setContentTitle(getString(R.string.session_active)).setContentText("Tap to stop sharing and control")
+            .setContentTitle(getString(R.string.session_active)).setContentText(getString(R.string.stop_sharing_hint))
             .setContentIntent(stop).setOngoing(true).build()
         val audio = if (task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio)
@@ -77,7 +77,7 @@ class SkydiveForeground : android.app.Service() {
             main.postDelayed(deadline, handshake.toLong())
             main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                 transport.getLong("skydiveCallMs"))
-        } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
+        } catch (_: Exception) { end(getString(R.string.end_start_failed)) }
         return START_NOT_STICKY
     }
 
@@ -127,7 +127,7 @@ class SkydiveForeground : android.app.Service() {
         // The encoder can still have a picture from the previous orientation queued.
         if ((width > height) != (screen.width() > screen.height())) return false
         if (w != 0 && (w != width || h != height)) {
-            end("Video resolution changed")
+            end(getString(R.string.end_resolution_changed))
             return false
         }
         w = width

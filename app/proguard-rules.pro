@@ -6,3 +6,14 @@
 -keepclasseswithmembers,includedescriptorclasses class org.jni_zero.** {
     @org.jni_zero.CalledByNative *;
 }
+
+# Hardening: release builds drop Android log calls, so nothing about a session
+# reaches the system log.
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+    public static int e(...);
+}

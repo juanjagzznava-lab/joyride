@@ -191,21 +191,21 @@ class MainActivity : ComponentActivity() {
         if (page == Page.ACCESS && (accessStep != AccessStep.INTRO || pendingStart) && controlsEnabled) return finishSetup()
         when (val view = current) {
             is SetupView -> if (page == Page.SIGN_IN) {
-                val title = "I'm powered by ChatGPT"
-                if (finishingLogin) view.show(title, getString(R.string.sharing_notice), "Finishing sign-in…", busy = true)
-                else if (signing) view.show(title, "Finish sign-in in your browser, then return here.",
-                    if (browserUrl == null) "Opening sign-in…" else "Continue sign-in", busy = browserUrl == null)
+                val title = getString(R.string.sign_in_title)
+                if (finishingLogin) view.show(title, getString(R.string.sharing_notice), getString(R.string.finishing_sign_in), busy = true)
+                else if (signing) view.show(title, getString(R.string.finish_in_browser),
+                    getString(if (browserUrl == null) R.string.opening_sign_in else R.string.continue_sign_in), busy = browserUrl == null)
                 else view.show(title,
                     signInError ?: getString(R.string.sharing_notice),
-                    if (login.signedIn) "Continue" else "Sign in with ChatGPT")
+                    getString(if (login.signedIn) R.string.continue_label else R.string.sign_in_chatgpt))
             } else {
-                val title = "I can use any app you ask me to"
+                val title = getString(R.string.access_title)
                 val controls = getString(R.string.controls_name)
-                if (controlsEnabled) view.show(title, "You can turn off $controls in Accessibility at any time.", "Continue")
+                if (controlsEnabled) view.show(title, getString(R.string.controls_can_turn_off, controls), getString(R.string.continue_label))
                 else if (accessStep != AccessStep.INTRO)
                     view.showAccessHelp(accessStep == AccessStep.RETRY, ::openAppInfo, ::showAccessGuide)
                 else view.show(title, getString(R.string.enable_controls, controls),
-                    "Enable app access", canSkip = true)
+                    getString(R.string.enable_app_access), canSkip = true)
             }
             is HomeView -> {
                 if (accessDenied && !live) {
@@ -241,7 +241,7 @@ class MainActivity : ComponentActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri))
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "A web browser is required.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.browser_required, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
             try {
                 browserUrl?.let { openSignIn(it) }
             } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this, "A web browser is required.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.browser_required, Toast.LENGTH_LONG).show()
             }
             return
         }
@@ -311,12 +311,12 @@ class MainActivity : ComponentActivity() {
                 finishingLogin = false
                 signInError = when (failure) {
                     null -> null
-                    is ActivityNotFoundException -> "A web browser is required."
-                    is ChatLogin.Denied -> "Sign-in didn’t complete. Try again."
-                    is UnknownHostException -> "Couldn’t reach OpenAI. Check your connection and try again."
-                    is TimeoutCancellationException, is java.net.SocketTimeoutException -> "Sign-in timed out. Try again."
-                    is ChatLogin.ExchangeFailed -> "OpenAI couldn’t complete sign-in (HTTP ${failure.status}). Try again."
-                    else -> "Sign-in didn’t finish. Check your browser and try again."
+                    is ActivityNotFoundException -> app.getString(R.string.browser_required)
+                    is ChatLogin.Denied -> app.getString(R.string.sign_in_denied)
+                    is UnknownHostException -> app.getString(R.string.sign_in_offline)
+                    is TimeoutCancellationException, is java.net.SocketTimeoutException -> app.getString(R.string.sign_in_timeout)
+                    is ChatLogin.ExchangeFailed -> app.getString(R.string.sign_in_exchange_failed, failure.status)
+                    else -> app.getString(R.string.sign_in_failed)
                 }
                 if (failure != null) android.util.Log.w("Joyride", "Sign-in failed: " + failure.javaClass.simpleName)
                 visible.value?.refresh()
@@ -334,7 +334,7 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
             accessStep = AccessStep.RETRY
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "Touch and hold Joyride, then tap App info.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.app_info_hint, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -348,7 +348,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, getString(R.string.controls_hint, getString(R.string.controls_name)),
                 Toast.LENGTH_LONG).show()
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "Open Accessibility in Android Settings.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.open_accessibility_hint, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -461,7 +461,7 @@ class MainActivity : ComponentActivity() {
         if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) share()
         else {
             pendingStart = false
-            message = "Allow microphone access to start a voice session."
+            message = getString(R.string.microphone_needed)
             refresh()
         }
     }

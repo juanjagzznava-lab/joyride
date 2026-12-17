@@ -57,16 +57,16 @@ class OverlayTest {
             if (ValueAnimator.areAnimatorsEnabled()) assertTrue(frames.any { !it.sameAs(frames.first()) })
             scenario.onActivity {
                 val words = bubble.getChildAt(0) as TextView
-                val prefix = words.layout.getPrimaryHorizontal("Connecting".length).toInt() - 1
+                val prefix = words.layout.getPrimaryHorizontal("Conectando".length).toInt() - 1
                 val fixed = frames.map { Bitmap.createBitmap(it, 0, 0, prefix, it.height) }
                 assertTrue(fixed.all { it.sameAs(fixed.first()) })
-                assertEquals("Connecting...", words.text.toString())
+                assertEquals("Conectando...", words.text.toString())
                 pointer.targetChanged(false)
                 assertTrue(bubble.isShown)
                 pointer.targetChanged(true)
                 pointer.greet()
                 assertTrue(bubble.isShown)
-                assertEquals("Let's ride!", words.text.toString())
+                assertEquals("¡Vámonos!", words.text.toString())
             }
             // The reading interval starts after the persistent connection message.
             Thread.sleep(2700)
@@ -136,7 +136,7 @@ class OverlayTest {
             driver.runOnMainSync {
                 val cursor = pointer.getChildAt(1)
                 val text = greeting.getChildAt(0) as TextView
-                assertEquals("Let's ride!", text.text.toString())
+                assertEquals("¡Vámonos!", text.text.toString())
                 assertEquals(Color.WHITE, text.currentTextColor)
                 assertFalse(greeting.isClickable)
                 assertEquals(pointer.width * .38f, cursor.x + cursor.width / 2f, 1f)

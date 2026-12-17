@@ -11,7 +11,7 @@ import org.junit.Test
 
 /** Run on an unlocked test device using stock Android System UI. */
 class NavigationWindowTest {
-    @Test fun settingsShadeAndQuickSettingsAreTargets() {
+    @Test fun shadeAndQuickSettingsAreTargetsButSettingsIsNot() {
         val driver = InstrumentationRegistry.getInstrumentation()
         assumeFalse(driver.targetContext.getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked)
         val ui = driver.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -33,14 +33,29 @@ class NavigationWindowTest {
             }
             assertEquals(app, actual)
         }
+        // Hardened build: the Settings app is never a target.
+        fun expectBlocked(app: String) {
+            var seen = false
+            repeat(50) {
+                val window = ui.windows.firstOrNull { it.isFocused }
+                val root = window?.root
+                if (root?.packageName?.toString() == app) {
+                    seen = true
+                    assertEquals(false, navigationAllowed(window.type, app, root))
+                    return
+                }
+                SystemClock.sleep(100)
+            }
+            assertEquals(true, seen)
+        }
         try {
             command("cmd statusbar collapse")
             command("am start -W -a android.settings.SETTINGS")
-            expect("com.android.settings")
+            expectBlocked("com.android.settings")
             command("cmd statusbar expand-notifications")
             expect("com.android.systemui")
             command("cmd statusbar collapse")
-            expect("com.android.settings")
+            expectBlocked("com.android.settings")
             // Focus returns to Settings before the collapse animation finishes.
             ui.waitForIdle(600, 3000)
             command("cmd statusbar expand-settings")

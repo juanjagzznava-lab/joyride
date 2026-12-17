@@ -5,10 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavigationPolicyTest {
-    @Test fun settingsIsAnAppWindowOnly() {
-        assertTrue(navigationAllowed(TYPE_APPLICATION, "com.android.settings", null))
-        assertFalse(navigationAllowed(TYPE_SYSTEM, "com.android.settings", null))
-        assertFalse(navigationAllowed(TYPE_INPUT_METHOD, "com.android.settings", null))
+    @Test fun ordinaryAppsAreAppWindowsOnly() {
+        assertTrue(navigationAllowed(TYPE_APPLICATION, "example.app", null))
+        assertFalse(navigationAllowed(TYPE_SYSTEM, "example.app", null))
+        assertFalse(navigationAllowed(TYPE_INPUT_METHOD, "example.app", null))
+    }
+
+    @Test fun protectedAppsRemainExcluded() {
+        for (pkg in protectedApps) {
+            assertFalse(navigationAllowed(TYPE_APPLICATION, pkg, null))
+            assertFalse(navigationAllowed(TYPE_SYSTEM, pkg, null))
+        }
+        assertFalse(navigationAllowed(TYPE_APPLICATION, "com.android.settings", null))
     }
 
     @Test fun systemUiNeedsEvidenceOfTheShade() {
