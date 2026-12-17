@@ -61,7 +61,7 @@ jobs:
           (cd entrega && sha256sum "$APK_NAME.apk" | tee "$APK_NAME.apk.sha256")
           echo "### sha256" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          cat entrega/joyride-es.apk.sha256 >> "$GITHUB_STEP_SUMMARY"
+          cat "entrega/$APK_NAME.apk.sha256" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           rm -f "$RUNNER_TEMP/release.p12"
 
