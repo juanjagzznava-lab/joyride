@@ -32,8 +32,8 @@ internal object GeminiKey {
     fun save(ctx: Context, value: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secret())
-        val data = cipher.iv + cipher.doFinal(value.trim().toByteArray())
-        prefs(ctx).edit().putString("key", Base64.encodeToString(data, Base64.NO_WRAP)).remove("model").apply()
+        val data = cipher.iv + cipher.doFinal(GeminiPolicy.cleanKey(value).toByteArray())
+        prefs(ctx).edit().putString("key", Base64.encodeToString(data, Base64.NO_WRAP)).remove("model").remove("auth").apply()
     }
 
     fun load(ctx: Context): String? = try {
@@ -54,4 +54,6 @@ internal object GeminiKey {
 
     fun model(ctx: Context): String? = prefs(ctx).getString("model", null)
     fun saveModel(ctx: Context, model: String) = prefs(ctx).edit().putString("model", model).apply()
+    fun auth(ctx: Context): String? = prefs(ctx).getString("auth", null)
+    fun saveAuth(ctx: Context, auth: String) = prefs(ctx).edit().putString("auth", auth).apply()
 }

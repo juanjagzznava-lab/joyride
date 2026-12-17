@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /** Llama a la API de Gemini con la clave del usuario. Prueba varios modelos hasta dar con uno gratis. */
 internal class GeminiClient(private val ctx: Context, private val key: String, private val status: (String) -> Unit) {
@@ -20,10 +21,17 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
         private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
     }
 
+    /** Formas de mandar la clave. Las claves nuevas "AQ." a veces solo entran por una de ellas. */
+    private enum class Auth { HEADER, QUERY, BEARER }
+
+    private var auth: Auth = GeminiKey.auth(ctx)?.let { runCatching { Auth.valueOf(it) }.getOrNull() } ?: Auth.HEADER
+
     fun generate(body: JSONObject, stopped: () -> Boolean): JSONObject {
         val saved = GeminiKey.model(ctx)
         val order = (listOfNotNull(saved) + candidates).distinct()
         var lastError = "No encontré un modelo gratis de Gemini que acepte tu clave."
+        val triedAuth = mutableSetOf<Auth>()
+        var firstAuthError: String? = null
         for (model in order) {
             var waits = 0
             var netErrors = 0
@@ -36,13 +44,22 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
                     Thread.sleep(2000)
                     continue
                 }
+                val reason = GeminiPolicy.errorReason(text)
+                val detail = listOfNotNull(code.toString(), reason).joinToString(" ")
                 when {
                     code == 200 -> {
                         if (model != saved) GeminiKey.saveModel(ctx, model)
+                        GeminiKey.saveAuth(ctx, auth.name)
                         return JSONObject(text)
                     }
-                    code == 400 && (text.contains("API_KEY_INVALID") || text.contains("API key not valid")) ->
-                        throw Failure("Tu clave de Gemini no es válida. Cópiala de nuevo desde AI Studio.")
+                    GeminiPolicy.isAuthError(code, text) -> {
+                        if (firstAuthError == null) firstAuthError = detail
+                        triedAuth += auth
+                        val next = Auth.values().firstOrNull { it !in triedAuth }
+                            ?: throw Failure(authMessage(firstAuthError!!))
+                        auth = next
+                        status("Google no aceptó la clave así; pruebo otra forma de mandarla…")
+                    }
                     code == 429 && !text.contains("limit: 0") && waits < 3 -> {
                         waits++
                         val seconds = GeminiPolicy.retryDelaySeconds(text)
@@ -55,9 +72,10 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
                     }
                     else -> {
                         lastError = when (code) {
-                            429 -> "Se acabó tu cuota gratis de Gemini por ahora. Intenta más tarde."
-                            403 -> "Google no dejó usar tu clave. Revisa que la API de Gemini esté activa en AI Studio."
-                            else -> "Gemini respondió con error $code."
+                            429 -> "Se acabó tu cuota gratis de Gemini por ahora. Intenta más tarde. (Error $detail)"
+                            403 -> "Google no dejó usar tu clave. Revisa que la API de Gemini esté activa en AI Studio. (Error $detail)"
+                            404 -> "No encontré un modelo gratis de Gemini que acepte tu clave. (Error $detail)"
+                            else -> "Gemini respondió con error $detail."
                         }
                         break // probar el siguiente modelo
                     }
@@ -66,6 +84,12 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
         }
         throw Failure(lastError)
     }
+
+    private fun authMessage(detail: String) =
+        "Google rechazó tu clave (error $detail). Probé mandarla de 3 formas y ninguna entró. " +
+            "Si empieza con \"AQ.\", es el formato nuevo de Google y a algunas cuentas todavía no les funciona: " +
+            "en AI Studio crea otra clave con \"Create API key\" dentro de un proyecto (si te da una \"AIza…\", úsala). " +
+            "Si sigue igual, revisa que la copiaste completa."
 
     private fun sleepUnlessStopped(ms: Long, stopped: () -> Boolean) {
         var left = ms
@@ -76,14 +100,20 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
     }
 
     private fun post(model: String, body: JSONObject): Pair<Int, String> {
-        val conn = URL("$BASE$model:generateContent").openConnection() as HttpURLConnection
+        val url = "$BASE$model:generateContent" +
+            if (auth == Auth.QUERY) "?key=" + URLEncoder.encode(key, "UTF-8") else ""
+        val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 15_000
             conn.readTimeout = 90_000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("x-goog-api-key", key)
+            when (auth) {
+                Auth.HEADER -> conn.setRequestProperty("x-goog-api-key", key)
+                Auth.BEARER -> conn.setRequestProperty("Authorization", "Bearer $key")
+                Auth.QUERY -> {}
+            }
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream

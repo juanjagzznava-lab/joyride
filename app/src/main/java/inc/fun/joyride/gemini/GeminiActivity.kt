@@ -79,7 +79,7 @@ class GeminiActivity : ComponentActivity() {
         add(label("Joy maneja tu celular con Gemini de Google, usando tu propia clave gratis. Antes de enviar, pagar, borrar o confirmar algo, te pide permiso.", 14f, color = 0xFFBBBBBB.toInt()))
 
         add(label("1. Tu clave de Gemini", 18f, bold = true), 24)
-        keyStatus = label("", 14f, color = 0xFFBBBBBB.toInt())
+        keyStatus = label("", 14f, color = 0xFFBBBBBB.toInt()).apply { setTextIsSelectable(true) }
         add(keyStatus, 0)
         add(button("Sacar mi clave gratis en AI Studio") {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
@@ -135,8 +135,8 @@ class GeminiActivity : ComponentActivity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     private fun saveKey() {
-        val value = keyInput.text.toString().trim()
-        if (value.length < 20) return toast("Esa clave se ve incompleta. Cópiala completa desde AI Studio.")
+        val value = GeminiPolicy.cleanKey(keyInput.text.toString())
+        if (!GeminiPolicy.keyLooksComplete(value)) return toast("Esa clave se ve incompleta. Cópiala completa desde AI Studio.")
         GeminiKey.save(this, value)
         keyInput.setText("")
         keyStatus.text = "Probando la clave…"
@@ -151,7 +151,11 @@ class GeminiActivity : ComponentActivity() {
             } catch (e: Exception) {
                 "No pude probar la clave (${e.javaClass.simpleName})."
             }
-            runOnUiThread { refresh(); toast(message) }
+            runOnUiThread {
+                refresh()
+                keyStatus.text = keyStatus.text.toString() + "\nPrueba: " + message
+                toast(message)
+            }
         }.start()
     }
 

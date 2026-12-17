@@ -38,4 +38,29 @@ class GeminiPolicyTest {
         assertEquals(20, GeminiPolicy.retryDelaySeconds("nada"))
         assertEquals(60, GeminiPolicy.retryDelaySeconds("\"retryDelay\":\"300s\""))
     }
+
+    @Test fun keyCleanupAcceptsBothFormats() {
+        val aq = "AQ.Ab8RN6Ixx_yy-zz.0123456789abcdefghijKLMNOP_qrstuvwxy"
+        assertEquals(aq, GeminiPolicy.cleanKey("  $aq\n"))
+        assertEquals(aq, GeminiPolicy.cleanKey("\u201C$aq\u201D"))
+        assertEquals(aq, GeminiPolicy.cleanKey("\u200B$aq "))
+        assertEquals(aq, GeminiPolicy.cleanKey("https://x.googleapis.com/v1beta/models?key=$aq"))
+        assertTrue(GeminiPolicy.keyLooksComplete(aq))
+        val classic = "AIzaSyA1234567890abcdefghijklmnopqrstuv"
+        assertEquals(classic, GeminiPolicy.cleanKey("'$classic'"))
+        assertTrue(GeminiPolicy.keyLooksComplete(classic))
+        assertFalse(GeminiPolicy.keyLooksComplete("AQ.corta"))
+        assertFalse(GeminiPolicy.keyLooksComplete("AQ.conacentoáéíóú12345678"))
+    }
+
+    @Test fun authErrorsAreRecognized() {
+        val aqError = """{"error":{"code":401,"status":"UNAUTHENTICATED","details":[{"reason":"ACCESS_TOKEN_TYPE_UNSUPPORTED"}]}}"""
+        assertTrue(GeminiPolicy.isAuthError(401, aqError))
+        assertEquals("ACCESS_TOKEN_TYPE_UNSUPPORTED", GeminiPolicy.errorReason(aqError))
+        assertTrue(GeminiPolicy.isAuthError(400, """{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}"""))
+        assertFalse(GeminiPolicy.isAuthError(404, """{"error":{"status":"NOT_FOUND"}}"""))
+        assertFalse(GeminiPolicy.isAuthError(429, """{"error":{"status":"RESOURCE_EXHAUSTED"}}"""))
+        assertEquals("NOT_FOUND", GeminiPolicy.errorReason("""{"error":{"code":404,"status":"NOT_FOUND"}}"""))
+        assertNull(GeminiPolicy.errorReason("nada"))
+    }
 }

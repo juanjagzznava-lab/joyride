@@ -37,4 +37,34 @@ internal object GeminiPolicy {
 
     fun retryDelaySeconds(errorBody: String): Int =
         Regex("\"retryDelay\"\\s*:\\s*\"(\\d+)").find(errorBody)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(5, 60) ?: 20
+
+    /**
+     * Limpia la clave pegada: quita espacios, saltos de línea, caracteres invisibles y comillas.
+     * Acepta los dos formatos de Google: el clásico "AIza…" y el nuevo "AQ.…".
+     */
+    fun cleanKey(raw: String): String {
+        var k = raw.replace(Regex("[\\s\\u200B-\\u200D\\u2060\\uFEFF]+"), "")
+        k = k.trim('"', '\'', '`', '\u201C', '\u201D', '\u2018', '\u2019')
+        Regex("(?:^|[?&])key=([^&]+)").find(k)?.let { k = it.groupValues[1] }
+        return k
+    }
+
+    /** Lo mínimo para que valga la pena probarla. No exige prefijo: Google cambia de formato. */
+    fun keyLooksComplete(k: String): Boolean = k.length >= 20 && k.all { it.code in 33..126 }
+
+    /** Saca el motivo corto del error de Google (p. ej. ACCESS_TOKEN_TYPE_UNSUPPORTED) para mostrarlo. */
+    fun errorReason(errorBody: String): String? {
+        Regex("\"reason\"\\s*:\\s*\"([A-Z_]+)\"").find(errorBody)?.let { return it.groupValues[1] }
+        return Regex("\"status\"\\s*:\\s*\"([A-Z_]+)\"").find(errorBody)?.groupValues?.get(1)
+    }
+
+    /** ¿El error es de la clave (no del modelo)? Entonces hay que probar otra forma de mandarla. */
+    fun isAuthError(code: Int, errorBody: String): Boolean = when (code) {
+        401 -> true
+        400 -> errorBody.contains("API_KEY_INVALID") || errorBody.contains("API key not valid")
+        403 -> errorBody.contains("ACCESS_TOKEN_TYPE_UNSUPPORTED") || errorBody.contains("UNAUTHENTICATED") ||
+            errorBody.contains("API_KEY_SERVICE_BLOCKED") || errorBody.contains("API_KEY_HTTP_REFERRER_BLOCKED") ||
+            errorBody.contains("API_KEY_ANDROID_APP_BLOCKED")
+        else -> false
+    }
 }
