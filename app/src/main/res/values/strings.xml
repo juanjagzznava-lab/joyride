@@ -1,9 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Textos en español de México. Esta versión muestra la app en español sin importar el idioma del teléfono. -->
-    <string name="app_name" translatable="false">Joyride</string>
+    <string name="app_name" translatable="false">Joyride Gemini</string>
     <string name="skydive_access_title">Skydive no está disponible en tu cuenta</string>
     <string name="switch_account">Usar otra cuenta</string>
-    <string name="controls_name">Controles de Joyride</string>
+    <string name="controls_name">Controles de Joyride Gemini</string>
     <string name="controls_wait">Conectando con Controles de Joyride…</string>
     <string name="controls_timeout">Controles de Joyride no se conectó. Toca Iniciar para intentarlo de nuevo.</string>
     <string name="controls_hint">Toca %1$s.\n¿Está bloqueado? Regresa a Joyride.</string>
@@ -23,7 +23,7 @@
     <string name="listening">Escuchando</string>
     <string name="voice_greeting">¡Vámonos!</string>
     <string name="working">Trabajando</string>
-    <string name="access">Durante una sesión, Joyride lee la ventana activa, toca, desliza y edita texto por ti. Compartir la pantalla se inicia por separado. Regresa a Joyride y toca Detener para terminar el control. Por seguridad, Joy no puede usar Ajustes, tiendas de apps ni pantallas de permisos.</string>
+    <string name="access">Cuando le das una tarea a Joy, Joyride Gemini toma capturas de la pantalla, lee la ventana activa y toca, desliza y escribe por ti. Las capturas y tu instrucción se mandan a Gemini de Google con tu clave. Antes de enviar, pagar, borrar o confirmar algo, te pide permiso. Por seguridad no puede usar Ajustes, tiendas de apps, tu cuenta de Google, contraseñas ni wallets. Toca Detener en la barrita para pararlo.</string>
     <string name="meet_joy">Abre el sobre para conocer a Joy</string>
     <string name="greeting">Hola, soy Joy.</string>
     <string name="sharing_notice">Mientras lo usas, Joyride comparte tu micrófono y tu pantalla con ChatGPT.</string>
