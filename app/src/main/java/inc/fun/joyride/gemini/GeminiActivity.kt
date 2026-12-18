@@ -31,6 +31,21 @@ class GeminiActivity : ComponentActivity() {
 
     private lateinit var micStatus: TextView
     private lateinit var micToggle: Button
+    private lateinit var modeStatus: TextView
+    private lateinit var localStatus: TextView
+    private lateinit var localButton: Button
+    private lateinit var dataToggle: Button
+    private lateinit var gpuToggle: Button
+    private lateinit var voskStatus: TextView
+    private lateinit var voskButton: Button
+    private lateinit var wakeToggle: Button
+    private lateinit var arrowToggle: Button
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() { refresh(); ticker.postDelayed(this, 2000) }
+    }
+
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { startWake() }
 
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         refresh()
@@ -87,24 +102,51 @@ class GeminiActivity : ComponentActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) })
 
         add(label("Joyride Gemini", 28f, bold = true), 0)
-        add(label("Joy maneja tu celular con Gemini de Google, usando tu propia clave gratis. Antes de enviar, pagar, borrar o confirmar algo, te pide permiso.", 14f, color = 0xFFBBBBBB.toInt()))
+        add(label("Joy maneja tu celular. Con internet piensa con Gemini (tu clave gratis); sin internet, con un modelo dentro del celular. Lo sencillo (abrir apps, volumen, foto, linterna) lo hace al instante. Antes de enviar, pagar, borrar o confirmar algo, te pide permiso.", 14f, color = 0xFFBBBBBB.toInt()))
 
-        add(label("1. Tu clave de Gemini", 18f, bold = true), 24)
+        add(label("1. ¿Cómo piensa Joy?", 18f, bold = true), 24)
+        modeStatus = label("", 14f, color = 0xFFBBBBBB.toInt())
+        add(modeStatus, 0)
+        add(button("Automático (recomendado)") { JoySettings.setMode(this, JoySettings.AUTO); refresh() })
+        add(button("Solo con internet (Gemini)") { JoySettings.setMode(this, JoySettings.ONLINE); refresh() })
+        add(button("Solo sin internet (en el celular)") { JoySettings.setMode(this, JoySettings.OFFLINE); refresh() })
+
+        add(label("2. Tus claves de Gemini (con internet)", 18f, bold = true), 24)
         keyStatus = label("", 14f, color = 0xFFBBBBBB.toInt()).apply { setTextIsSelectable(true) }
         add(keyStatus, 0)
         add(button("Sacar mi clave gratis en AI Studio") {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
         })
-        keyInput = field("Pega aquí tu clave", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        add(label("Puedes pegar varias claves, una por renglón. Si una se queda sin cuota, Joy sigue con la siguiente. Solo ayuda si cada clave es de un proyecto distinto en AI Studio.", 13f, color = 0xFF8A8A8E.toInt()))
+        keyInput = field("Pega aquí tu clave (o varias)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD).apply { minLines = 2 }
         add(keyInput)
-        add(button("Guardar y probar la clave", primary = true) { saveKey() })
-        add(button("Borrar la clave") {
+        add(button("Guardar y probar", primary = true) { saveKey() })
+        add(button("Borrar mis claves") {
             GeminiKey.clear(this)
             refresh()
-            toast("Borré la clave de este celular.")
+            toast("Borré las claves de este celular.")
         })
 
-        add(label("2. Controles", 18f, bold = true), 24)
+        add(label("3. Sin internet", 18f, bold = true), 24)
+        add(label("Modelo Gemma 4 de Google (gratis, ${LocalModel.SIZE_TEXT}). Se baja una vez, de preferencia con Wi-Fi y cargando. Sirve para órdenes sencillas; es más lento que Gemini y calienta el celular.", 13f, color = 0xFF8A8A8E.toInt()))
+        localStatus = label("", 14f, color = 0xFFBBBBBB.toInt())
+        add(localStatus, 0)
+        localButton = button("") {
+            when (LocalModel.download.status(this).state) {
+                JoyDownload.State.DONE -> { LocalModel.delete(this); toast("Borré el modelo sin internet.") }
+                JoyDownload.State.DOWNLOADING, JoyDownload.State.PAUSED -> { LocalModel.delete(this); toast("Cancelé la descarga.") }
+                else -> { LocalModel.download.start(this, JoySettings.mobileData(this)); toast("Bajando el modelo. Puedes salir de la app.") }
+            }
+            refresh()
+        }
+        add(localButton)
+        dataToggle = button("") { JoySettings.setMobileData(this, !JoySettings.mobileData(this)); refresh() }
+        add(dataToggle)
+        gpuToggle = button("") { LocalModel.setUseGpu(this, !LocalModel.useGpu(this)); refresh() }
+        add(gpuToggle)
+
+        add(label("4. Controles", 18f, bold = true), 24)
         controlsStatus = label("", 14f, color = 0xFFBBBBBB.toInt())
         add(controlsStatus, 0)
         add(button("Abrir Accesibilidad") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
@@ -112,8 +154,8 @@ class GeminiActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
 
-        add(label("3. Hablarle con la pantalla prendida", 18f, bold = true), 24)
-        add(label("Con los Controles activos aparece un botón 🎤 flotante a la orilla. Tócalo y di qué quieres que haga, desde cualquier app. Di «para» o «detente» para pararla. Solo escucha cuando lo tocas. Arrástralo para moverlo; déjalo presionado para abrir esta app.", 14f, color = 0xFFBBBBBB.toInt()))
+        add(label("5. Hablarle", 18f, bold = true), 24)
+        add(label("Toca el botón 🎤 flotante o di «Oye Joya» (pronunciado en español) y luego qué quieres. Di «para» o «detente» para pararla. Solo con la pantalla prendida y desbloqueada.", 14f, color = 0xFFBBBBBB.toInt()))
         micStatus = label("", 14f, color = 0xFFBBBBBB.toInt())
         add(micStatus, 0)
         add(button("Dar permiso de micrófono") { askMic.launch(android.Manifest.permission.RECORD_AUDIO) })
@@ -122,8 +164,35 @@ class GeminiActivity : ComponentActivity() {
             refresh()
         }
         add(micToggle)
+        voskStatus = label("", 14f, color = 0xFFBBBBBB.toInt())
+        add(voskStatus)
+        voskButton = button("") {
+            when (JoyVosk.download.status(this).state) {
+                JoyDownload.State.DOWNLOADING, JoyDownload.State.PAUSED -> { JoyVosk.delete(this); toast("Cancelé la descarga.") }
+                else -> if (JoyVosk.ready(this)) {
+                    JoySettings.setWake(this, false); JoyWakeService.stop(this); JoyVosk.delete(this); toast("Borré la voz sin internet.")
+                } else { JoyVosk.download.start(this, true); toast("Bajando la voz sin internet (${JoyVosk.SIZE_TEXT}).") }
+            }
+            refresh()
+        }
+        add(voskButton)
+        wakeToggle = button("") {
+            if (JoySettings.wake(this)) {
+                JoySettings.setWake(this, false); JoyWakeService.stop(this); refresh()
+            } else when {
+                !JoyVosk.ready(this) -> toast("Primero baja la voz sin internet (botón de arriba).")
+                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
+                    askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
+                    askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                else -> startWake()
+            }
+        }
+        add(wakeToggle)
+        arrowToggle = button("") { JoySettings.setArrow(this, !JoySettings.arrow(this)); refresh() }
+        add(arrowToggle)
 
-        add(label("4. O escríbelo aquí", 18f, bold = true), 24)
+        add(label("6. O escríbelo aquí", 18f, bold = true), 24)
         taskInput = field("Ej.: abre YouTube y busca recetas de pozole",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES).apply {
             minLines = 2
@@ -135,7 +204,7 @@ class GeminiActivity : ComponentActivity() {
         add(button("Detener") { GeminiAgent.current?.stop(); toast("Detenido.") })
         logView = label("", 13f, color = 0xFF9A9A9E.toInt())
         add(logView, 16)
-        add(label("Ojo: en la capa gratis, Google puede usar lo que mandas (capturas de tu pantalla y tus instrucciones) para mejorar sus productos. No la uses con cosas privadas.", 12f, color = 0xFF8A8A8E.toInt()), 24)
+        add(label("Ojo: con internet, en la capa gratis Google puede usar lo que mandas (el texto de tu pantalla, a veces una captura, y tus instrucciones) para mejorar sus productos. No la uses con cosas privadas. Sin internet, nada sale del celular.", 12f, color = 0xFF8A8A8E.toInt()), 24)
 
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.BLACK); addView(column) })
         maybeAskMic(intent)
@@ -155,35 +224,89 @@ class GeminiActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ticker.post(tick)
+    }
+
+    override fun onPause() {
+        ticker.removeCallbacks(tick)
+        super.onPause()
+    }
+
+    private fun startWake() {
+        JoySettings.setWake(this, true)
+        if (!JoyWakeService.start(this)) { JoySettings.setWake(this, false); toast("Android no dejó prender «Oye Joya».") }
+        else toast("Listo. Di «Oye Joya» con la pantalla prendida.")
         refresh()
     }
 
+    private var unpacking = false
+
+    private fun pct(st: JoyDownload.Status) = if (st.percent > 0) " ${st.percent}%" else ""
+
     private fun refresh() {
-        keyStatus.text = if (GeminiKey.has(this)) {
-            val model = GeminiKey.model(this)
-            "Clave guardada y cifrada en este celular." + (model?.let { "\nModelo: $it" } ?: "")
-        } else "Todavía no tienes clave guardada."
+        modeStatus.text = "Ahora: " + JoySettings.modeName(this)
+        val keys = GeminiKey.loadAll(this)
+        keyStatus.text = when {
+            keys.isEmpty() -> "Todavía no tienes claves guardadas."
+            else -> "${if (keys.size == 1) "1 clave guardada" else "${keys.size} claves guardadas"} y cifradas en este celular." +
+                (GeminiKey.model(this)?.let { "\nModelo: $it" } ?: "") + (GeminiKey.liteModel(this)?.let { "\nPasos fáciles: $it" } ?: "")
+        }
+        val local = LocalModel.download.status(this)
+        localStatus.text = when (local.state) {
+            JoyDownload.State.DONE -> "Modelo sin internet: listo."
+            JoyDownload.State.DOWNLOADING -> "Bajando el modelo…${pct(local)}"
+            JoyDownload.State.PAUSED -> "Descarga en pausa${pct(local)} (espera Wi-Fi o señal)."
+            JoyDownload.State.FAILED -> "La descarga falló. Vuelve a intentar."
+            JoyDownload.State.MISSING -> "Modelo sin internet: no lo has bajado."
+        }
+        localButton.text = when (local.state) {
+            JoyDownload.State.DONE -> "Borrar el modelo sin internet"
+            JoyDownload.State.DOWNLOADING, JoyDownload.State.PAUSED -> "Cancelar la descarga"
+            else -> "Bajar el modelo sin internet (${LocalModel.SIZE_TEXT})"
+        }
+        dataToggle.text = if (JoySettings.mobileData(this)) "Bajar también con datos: sí" else "Bajar solo con Wi-Fi: sí"
+        gpuToggle.text = if (LocalModel.useGpu(this)) "Usar GPU (experimental): sí" else "Usar GPU (experimental): no"
         controlsStatus.text = if (SkydiveWindows.instance != null) "Controles de Joyride Gemini: activos."
         else "Controles de Joyride Gemini: apagados. Ve a Accesibilidad > Apps instaladas y actívalos."
         val micOk = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         micStatus.text = if (micOk) "Permiso de micrófono: dado." else "Permiso de micrófono: falta."
         micToggle.text = if (GeminiMic.enabled(this)) "Ocultar el botón 🎤 flotante" else "Mostrar el botón 🎤 flotante"
+        val vosk = JoyVosk.download.status(this)
+        if (!JoyVosk.ready(this) && vosk.state == JoyDownload.State.DONE && !unpacking) {
+            unpacking = true
+            Thread { JoyVosk.unpackIfNeeded(this); runOnUiThread { unpacking = false; refresh() } }.start()
+        }
+        voskStatus.text = when {
+            JoyVosk.ready(this) -> "Voz sin internet: lista."
+            unpacking -> "Preparando la voz sin internet…"
+            vosk.state == JoyDownload.State.DOWNLOADING -> "Bajando la voz sin internet…${pct(vosk)}"
+            vosk.state == JoyDownload.State.PAUSED -> "Descarga de la voz en pausa${pct(vosk)}."
+            vosk.state == JoyDownload.State.FAILED -> "La descarga de la voz falló. Vuelve a intentar."
+            else -> "Voz sin internet: falta (sirve para «Oye Joya» y para hablarle sin internet)."
+        }
+        voskButton.text = when {
+            vosk.state == JoyDownload.State.DOWNLOADING || vosk.state == JoyDownload.State.PAUSED -> "Cancelar la descarga de la voz"
+            JoyVosk.ready(this) -> "Borrar la voz sin internet"
+            else -> "Bajar la voz sin internet (${JoyVosk.SIZE_TEXT})"
+        }
+        wakeToggle.text = if (JoySettings.wake(this)) "«Oye Joya»: prendido (tocar para apagar)" else "«Oye Joya»: apagado (tocar para prender)"
+        arrowToggle.text = if (JoySettings.arrow(this)) "Flecha que marca dónde toca: sí" else "Flecha que marca dónde toca: no"
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     private fun saveKey() {
-        val value = GeminiPolicy.cleanKey(keyInput.text.toString())
-        if (!GeminiPolicy.keyLooksComplete(value)) return toast("Esa clave se ve incompleta. Cópiala completa desde AI Studio.")
-        GeminiKey.save(this, value)
+        val keys = GeminiPolicy.splitKeys(keyInput.text.toString())
+        if (keys.isEmpty()) return toast("Esa clave se ve incompleta. Cópiala completa desde AI Studio.")
+        GeminiKey.save(this, keys)
         keyInput.setText("")
-        keyStatus.text = "Probando la clave…"
+        keyStatus.text = "Probando…"
         Thread {
             val message = try {
                 val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user")
                     .put("parts", JSONArray().put(JSONObject().put("text", "Responde solo: OK")))))
-                GeminiClient(this, value) { s -> runOnUiThread { keyStatus.text = s } }.generate(body) { false }
-                "La clave funciona."
+                GeminiClient(this, keys) { s -> runOnUiThread { keyStatus.text = s } }.generate(body, { false })
+                if (keys.size == 1) "La clave funciona." else "Funciona. Guardé ${keys.size} claves."
             } catch (e: GeminiClient.Failure) {
                 e.message ?: "No pude probar la clave."
             } catch (e: Exception) {
@@ -208,11 +331,9 @@ class GeminiActivity : ComponentActivity() {
     private fun startTask() {
         val task = taskInput.text.toString().trim()
         if (task.isEmpty()) return toast("Escribe o dicta qué quieres que haga.")
-        val key = GeminiKey.load(this) ?: return toast("Primero guarda tu clave de Gemini (paso 1).")
-        val ax = SkydiveWindows.instance ?: return toast("Primero activa los Controles de Joyride Gemini (paso 2).")
-        if (GeminiAgent.current != null) return toast("Joy ya está trabajando. Tócale Detener primero.")
+        val ax = SkydiveWindows.instance ?: return toast("Primero activa los Controles de Joyride Gemini (paso 4).")
         logView.text = ""
-        GeminiAgent(ax, key, task) { line -> logView.append("• $line\n") }.start()
-        moveTaskToBack(true)
+        val started = JoyStart.go(ax, task, say = { toast(it); logView.append("• $it\n") }) { line -> logView.append("• $line\n") }
+        if (started) moveTaskToBack(true)
     }
 }

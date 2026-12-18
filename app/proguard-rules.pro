@@ -17,3 +17,13 @@
     public static int w(...);
     public static int e(...);
 }
+
+# Modelo sin internet (LiteRT-LM) y voz local (Vosk + JNA): las librerías nativas
+# buscan estas clases por nombre.
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-dontwarn java.awt.**
+-dontwarn com.sun.jna.**

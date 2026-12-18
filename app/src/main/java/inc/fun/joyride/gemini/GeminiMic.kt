@@ -27,7 +27,7 @@ import kotlin.math.abs
 
 /**
  * Botón flotante de micrófono. Vive en la capa del servicio de accesibilidad (no pide permiso de superposición).
- * Solo escucha cuando lo tocas y la pantalla está prendida y desbloqueada. Nada de escucha de fondo.
+ * Escucha cuando lo tocas o cuando dices «Oye Joya» (si lo activas), solo con la pantalla prendida y desbloqueada.
  */
 internal object GeminiMic {
     private const val PREFS = "gemini"
@@ -45,7 +45,12 @@ internal object GeminiMic {
         refresh()
     }
 
-    fun attach(service: SkydiveWindows) = main.post { ax = service; refresh() }
+    fun attach(service: SkydiveWindows) = main.post {
+        ax = service
+        refresh()
+        // «Oye Joya» se vuelve a prender si lo dejaste activado (Android puede no dejarlo desde aquí; entonces desde la app).
+        if (JoySettings.wake(service) && !JoyWakeService.running) JoyWakeService.start(service)
+    }
 
     fun detach() = main.post {
         cancelListening()
@@ -158,28 +163,59 @@ internal object GeminiMic {
 
     private fun toast(s: String) { ax?.let { Toast.makeText(it, s, Toast.LENGTH_LONG).show() } }
 
-    /** Escucha una sola frase. Se llama al tocar el botón o el 🎤 de la barrita. */
+    /** ¿Entender la voz sin internet? (modo sin internet, o automático y no hay internet). */
+    private fun offlineVoice(ctx: android.content.Context) = when (JoySettings.mode(ctx)) {
+        JoySettings.OFFLINE -> true
+        JoySettings.ONLINE -> false
+        else -> !JoySettings.online(ctx)
+    }
+
+    private var cancelVosk: (() -> Unit)? = null
+
+    /** Escucha una sola frase. Se llama al tocar el botón, el 🎤 de la barrita o al decir «Oye Joya». */
     fun listen() = main.post {
-        val service = ax ?: return@post
+        val service = ax
+        if (service == null) { JoyWakeService.hold(false); return@post }
         if (listening) { cancelListening(); say("Dejé de escuchar.", 1500); return@post }
-        if (service.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
-            !service.getSystemService(PowerManager::class.java).isInteractive) return@post toast("Desbloquea el celular primero.")
-        if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            toast("Falta el permiso de micrófono. Te abro Joyride Gemini para darlo.")
-            service.startActivity(Intent(service, GeminiActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(GeminiActivity.ASK_MIC, true))
-            return@post
+        val problem = when {
+            service.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+                !service.getSystemService(PowerManager::class.java).isInteractive -> "Desbloquea el celular primero."
+            service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> {
+                service.startActivity(Intent(service, GeminiActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(GeminiActivity.ASK_MIC, true))
+                "Falta el permiso de micrófono. Te abro Joyride Gemini para darlo."
+            }
+            else -> null
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(service)) return@post toast("Tu celular no tiene el reconocimiento de voz de Google activo.")
+        if (problem != null) { toast(problem); JoyWakeService.hold(false); return@post }
+        JoyWakeService.hold(true)
         GeminiListenService.begin(service)
-        val r = try { SpeechRecognizer.createSpeechRecognizer(service) } catch (e: RuntimeException) {
-            GeminiListenService.end(service)
-            return@post toast("No pude abrir el reconocimiento de voz.")
-        }
-        recognizer = r
         listening = true
         bubble?.alpha = 0.6f
-        say("Escuchando… di qué quieres que haga")
+        val offline = offlineVoice(service)
+        say(if (offline) "Escuchando sin internet… di qué hago" else "Escuchando… di qué quieres que haga")
+        if (offline && JoyVosk.ready(service)) {
+            cancelVosk = JoyVosk.listenOnce(service, partial = { say("“$it”") }) { said ->
+                cancelVosk = null
+                if (!listening) return@listenOnce
+                finishListening()
+                handle(said)
+            }
+            return@post
+        }
+        val r = try {
+            when {
+                offline && SpeechRecognizer.isOnDeviceRecognitionAvailable(service) -> SpeechRecognizer.createOnDeviceSpeechRecognizer(service)
+                SpeechRecognizer.isRecognitionAvailable(service) -> SpeechRecognizer.createSpeechRecognizer(service)
+                else -> null
+            }
+        } catch (e: RuntimeException) { null }
+        if (r == null) {
+            finishListening()
+            say(if (offline) "Sin internet necesito la voz sin internet: bájala en la app (39 MB)." else "Tu celular no tiene el reconocimiento de voz de Google activo.", 4500)
+            return@post
+        }
+        recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
@@ -193,9 +229,10 @@ internal object GeminiMic {
             override fun onError(error: Int) {
                 finishListening()
                 say(when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No te entendí. Toca 🎤 y vuelve a intentar."
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No te entendí. Vuelve a intentar."
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Android no dejó usar el micrófono desde aquí (error $error)."
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Sin internet para entenderte."
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Sin internet para entenderte. Baja la voz sin internet en la app."
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Falta el español sin internet. Baja la voz sin internet en la app."
                     else -> "No pude escucharte (error $error)."
                 }, 4000)
             }
@@ -209,33 +246,30 @@ internal object GeminiMic {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
     }
 
     private fun handle(said: String) {
         val service = ax ?: return
-        if (said.isBlank()) return say("No te entendí. Toca 🎤 y vuelve a intentar.", 3000)
-        val running = GeminiAgent.current
-        if (GeminiPolicy.isStopCommand(said)) {
-            running?.stop()
-            return say(if (running != null) "Listo, detuve a Joy." else "Joy no estaba haciendo nada.", 2500)
-        }
-        if (running != null) return say("Joy ya está trabajando. Di «para» si quieres detenerla.", 3500)
-        val key = GeminiKey.load(service) ?: return say("Primero guarda tu clave de Gemini en la app.", 4000)
-        say("Entendí: “$said”", 3000)
-        GeminiAgent(service, key, said) { }.start()
+        if (said.isBlank()) return say("No te entendí. Vuelve a intentar.", 3000)
+        JoyStart.go(service, said, say = { say(it, 3500) })
     }
 
     private fun finishListening() {
+        if (!listening) return
         listening = false
+        JoyWakeService.hold(false)
         bubble?.alpha = 1f
-        recognizer?.destroy()
+        try { recognizer?.destroy() } catch (_: RuntimeException) {}
         recognizer = null
         ax?.let { GeminiListenService.end(it) }
     }
 
     private fun cancelListening() {
         if (!listening) return
+        cancelVosk?.invoke()
+        cancelVosk = null
         try { recognizer?.cancel() } catch (_: RuntimeException) {}
         finishListening()
     }

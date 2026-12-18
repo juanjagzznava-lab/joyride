@@ -29,14 +29,18 @@ internal object GeminiKey {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun save(ctx: Context, value: String) {
+    /** Guarda una o varias claves (si una se queda sin cuota, se usa la siguiente). */
+    fun save(ctx: Context, keys: List<String>) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secret())
-        val data = cipher.iv + cipher.doFinal(GeminiPolicy.cleanKey(value).toByteArray())
-        prefs(ctx).edit().putString("key", Base64.encodeToString(data, Base64.NO_WRAP)).remove("model").remove("auth").apply()
+        val data = cipher.iv + cipher.doFinal(keys.joinToString("\n").toByteArray())
+        prefs(ctx).edit().putString("key", Base64.encodeToString(data, Base64.NO_WRAP))
+            .remove("model").remove("model_lite").remove("auth").remove("key_index").apply()
     }
 
-    fun load(ctx: Context): String? = try {
+    fun loadAll(ctx: Context): List<String> = load(ctx)?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+
+    private fun load(ctx: Context): String? = try {
         val data = Base64.decode(prefs(ctx).getString("key", null) ?: return null, Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, data.copyOf(12)))
@@ -54,6 +58,10 @@ internal object GeminiKey {
 
     fun model(ctx: Context): String? = prefs(ctx).getString("model", null)
     fun saveModel(ctx: Context, model: String) = prefs(ctx).edit().putString("model", model).apply()
+    fun liteModel(ctx: Context): String? = prefs(ctx).getString("model_lite", null)
+    fun saveLiteModel(ctx: Context, model: String) = prefs(ctx).edit().putString("model_lite", model).apply()
+    fun keyIndex(ctx: Context): Int = prefs(ctx).getInt("key_index", 0)
+    fun saveKeyIndex(ctx: Context, i: Int) = prefs(ctx).edit().putInt("key_index", i).apply()
     fun auth(ctx: Context): String? = prefs(ctx).getString("auth", null)
     fun saveAuth(ctx: Context, auth: String) = prefs(ctx).edit().putString("auth", auth).apply()
 }

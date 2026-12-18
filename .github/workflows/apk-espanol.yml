@@ -75,6 +75,10 @@ jobs:
       - name: Compilar APK firmado
         run: ./gradlew --no-daemon assembleRelease 2>&1 | tee -a gradle.log; exit ${PIPESTATUS[0]}
 
+      - name: Versión del modelo sin internet (informativo)
+        continue-on-error: true
+        run: ./gradlew --no-daemon -q :app:dependencies --configuration releaseRuntimeClasspath | grep -iE "litertlm|vosk|jna" | head -10
+
       - name: Verificar firma y sacar sha256
         run: |
           out=app/build/outputs/apk/release

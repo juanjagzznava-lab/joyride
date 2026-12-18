@@ -70,4 +70,62 @@ class GeminiPolicyTest {
         for (s in listOf("abre YouTube para ver recetas", "para qué sirve esto", "manda un mensaje", "", "busca paracetamol"))
             assertFalse(s, GeminiPolicy.isStopCommand(s))
     }
+
+    @Test fun directCommands() {
+        assertEquals("abrir" to "whatsapp", GeminiPolicy.direct("Abre WhatsApp"))
+        assertEquals("abrir" to "camara", GeminiPolicy.direct("abre la cámara"))
+        assertEquals("abrir" to "youtube", GeminiPolicy.direct("Joy, abre la app de YouTube por favor"))
+        assertEquals("atras" to null, GeminiPolicy.direct("Atrás"))
+        assertEquals("inicio" to null, GeminiPolicy.direct("ve al inicio"))
+        assertEquals("foto" to null, GeminiPolicy.direct("Tómame una foto"))
+        assertEquals("captura" to null, GeminiPolicy.direct("toma captura de pantalla"))
+        assertEquals("volumen_mas" to null, GeminiPolicy.direct("sube el volumen"))
+        assertEquals("linterna" to "on", GeminiPolicy.direct("prende la linterna"))
+        assertNull(GeminiPolicy.direct("abre WhatsApp y mándale hola a Juan"))
+        assertNull(GeminiPolicy.direct("busca recetas de pozole en YouTube"))
+        assertNull(GeminiPolicy.direct(""))
+    }
+
+    @Test fun localActionParsing() {
+        val a = GeminiPolicy.parseLocalAction("Claro:\n```json\n{\"funcion\": \"tocar\", \"elemento\": 4, \"motivo\": \"abrir chat\", \"delicada\": false}\n```")
+        assertNotNull(a)
+        assertEquals("tocar", a!!.getString("funcion"))
+        assertEquals(4, a.getInt("elemento"))
+        assertFalse(a.getBoolean("accion_delicada"))
+        assertEquals("abrir_app", GeminiPolicy.parseLocalAction("{\"accion\":\"abrir_app\",\"nombre\":\"YouTube\"}")!!.getString("funcion"))
+        assertNull(GeminiPolicy.parseLocalAction("no sé"))
+        assertNull(GeminiPolicy.parseLocalAction("{\"funcion\":\"borrar_todo\"}"))
+        assertNull(GeminiPolicy.parseLocalAction("{roto"))
+    }
+
+    @Test fun severalKeys() {
+        val a = "AIzaSyA1234567890abcdefghijklmnopqrstuv"
+        val b = "AQ.Ab8RN6Ixx_yy-zz.0123456789abcdefghijKLMNOP_qrstuvwxy"
+        assertEquals(listOf(a, b), GeminiPolicy.splitKeys("$a\n$b"))
+        assertEquals(listOf(a, b), GeminiPolicy.splitKeys(" $a , $b ,$a"))
+        assertEquals(listOf(a), GeminiPolicy.splitKeys("\u201C$a\u201D"))
+        assertEquals(emptyList<String>(), GeminiPolicy.splitKeys("corta"))
+    }
+
+    @Test fun imageAndEasySteps() {
+        assertFalse(GeminiPolicy.wantsImage(20, asked = false, recentFails = 0))
+        assertTrue(GeminiPolicy.wantsImage(2, asked = false, recentFails = 0))
+        assertTrue(GeminiPolicy.wantsImage(20, asked = true, recentFails = 0))
+        assertTrue(GeminiPolicy.wantsImage(20, asked = false, recentFails = 2))
+        assertFalse(GeminiPolicy.easyStep(1, false, 10, false))
+        assertTrue(GeminiPolicy.easyStep(3, false, 10, false))
+        assertFalse(GeminiPolicy.easyStep(3, true, 10, false))
+        assertFalse(GeminiPolicy.easyStep(3, false, 10, true))
+        assertEquals(2, GeminiPolicy.recentFails(listOf("toqué A", "tocar falló: x", "no encontré la app «x»")))
+        assertEquals(0, GeminiPolicy.recentFails(listOf("toqué A")))
+        assertTrue(GeminiPolicy.modelNotFree("Quota exceeded ... limit: 0, model: x"))
+    }
+
+    @Test fun wakePhrase() {
+        assertTrue(GeminiPolicy.isWake("oye joya"))
+        assertTrue(GeminiPolicy.isWake("Oye, Joya"))
+        assertFalse(GeminiPolicy.isWake("oye"))
+        assertFalse(GeminiPolicy.isWake("[unk]"))
+        assertFalse(GeminiPolicy.isWake(""))
+    }
 }

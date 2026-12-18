@@ -77,4 +77,78 @@ internal object GeminiPolicy {
         return words.isNotEmpty() && words.size <= 3 && words.any { it in stopWords } &&
             words.all { it in stopWords || it in setOf("ya", "por", "favor", "porfa", "oye") }
     }
+
+    // ---------- Órdenes directas (sin modelo y sin internet) ----------
+
+    /** Devuelve (tipo, dato) si la frase es una orden sencilla que se hace al instante; null si necesita al modelo. */
+    fun direct(said: String): Pair<String, String?>? {
+        var t = plain(said).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        t = t.replace(Regex("^(oye |joy |porfa |por favor )+"), "").replace(Regex(" (porfa|por favor)$"), "").trim()
+        if (t.isEmpty() || " y " in " $t ") return null
+        return when {
+            Regex("^(atras|regresa|regresar|regresate|vuelve|ve atras|ve para atras)$").matches(t) -> "atras" to null
+            Regex("^(inicio|home|pantalla principal|(ve|vete|ir|regresa) al? inicio|pantalla de inicio)$").matches(t) -> "inicio" to null
+            Regex("^(recientes|apps recientes|aplicaciones recientes)$").matches(t) -> "recientes" to null
+            Regex("^((abre|muestra|ver|baja) )?(las )?notificaciones$").matches(t) -> "notificaciones" to null
+            Regex("^((toma|tomar|haz|hacer|saca|sacar) )?(una )?captura( de pantalla)?$").matches(t) -> "captura" to null
+            Regex("^(toma|tomame|tomar|saca|sacame|sacar)( me)? (una )?(foto|fotografia|selfie)$").matches(t) -> "foto" to null
+            Regex("^(sube|subir|subele|aumenta|aumentar|mas)( al| el)? volumen$").matches(t) -> "volumen_mas" to null
+            Regex("^(baja|bajar|bajale|disminuye|menos)( al| el)? volumen$").matches(t) -> "volumen_menos" to null
+            Regex("^(silencio|silencia|mute|quita el sonido|sin sonido)$").matches(t) -> "silencio" to null
+            Regex("^(prende|prender|enciende|encender|activa|pon) (la )?(linterna|lampara)$").matches(t) -> "linterna" to "on"
+            Regex("^(apaga|apagar|desactiva|quita) (la )?(linterna|lampara)$").matches(t) -> "linterna" to "off"
+            else -> Regex("^(abre|abrir|abreme|inicia|entra a|metete a)( la app| la aplicacion)?( de)? (.{2,30})$").find(t)
+                ?.let { "abrir" to it.groupValues[4].removePrefix("el ").removePrefix("la ").trim() }
+        }
+    }
+
+    // ---------- Respuesta del modelo sin internet ----------
+
+    val localFunctions = setOf("tocar", "mantener_presionado", "deslizar", "escribir", "tecla_enter", "atras", "inicio",
+        "abrir_app", "esperar", "terminar", "ver_pantalla")
+
+    /** Saca la acción en JSON de lo que contestó el modelo local. Acepta texto alrededor y bloques ```json. */
+    fun parseLocalAction(reply: String): org.json.JSONObject? {
+        val start = reply.indexOf('{')
+        val end = reply.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        val json = try { org.json.JSONObject(reply.substring(start, end + 1)) } catch (e: org.json.JSONException) { return null }
+        val name = json.optString("funcion").ifBlank { json.optString("accion") }.trim().lowercase()
+            .replace('á', 'a').replace(' ', '_')
+        if (name !in localFunctions) return null
+        json.put("funcion", name)
+        if (json.has("delicada") && !json.has("accion_delicada")) json.put("accion_delicada", json.optBoolean("delicada"))
+        return json
+    }
+
+    // ---------- Varias claves, cuota y pasos fáciles ----------
+
+    /** Acepta una o varias claves separadas por espacios, comas o renglones. */
+    fun splitKeys(raw: String): List<String> {
+        val many = raw.split(Regex("[\\s,;]+")).map { cleanKey(it) }.filter { keyLooksComplete(it) }.distinct()
+        if (many.isNotEmpty()) return many
+        return listOf(cleanKey(raw)).filter { keyLooksComplete(it) }
+    }
+
+    /** "limit: 0" = ese modelo no tiene capa gratis para tu cuenta; cambiar de clave no ayuda. */
+    fun modelNotFree(errorBody: String): Boolean = errorBody.contains("limit: 0")
+
+    /** Captura solo cuando el texto no alcanza: pocos elementos, la IA la pidió, o ya falló dos veces seguidas. */
+    fun wantsImage(elements: Int, asked: Boolean, recentFails: Int): Boolean = asked || elements < 3 || recentFails >= 2
+
+    /** Paso fácil = sin captura, pantalla sencilla y el paso anterior salió bien. Ahí basta Flash-Lite. */
+    fun easyStep(step: Int, withImage: Boolean, elements: Int, lastFailed: Boolean): Boolean =
+        step > 1 && !withImage && elements <= 40 && !lastFailed
+
+    /** Cuántos de los últimos pasos fallaron seguidos. */
+    fun recentFails(history: List<String>): Int = history.takeLastWhile { "falló" in it || "no encontr" in it }.size
+
+    // ---------- Palabra para despertarla ----------
+
+    const val WAKE_PHRASE = "oye joya"
+
+    fun isWake(heard: String): Boolean {
+        val t = plain(heard).replace(Regex("[^a-z ]"), " ").replace(Regex("\\s+"), " ").trim()
+        return t == WAKE_PHRASE || t.endsWith(" $WAKE_PHRASE")
+    }
 }

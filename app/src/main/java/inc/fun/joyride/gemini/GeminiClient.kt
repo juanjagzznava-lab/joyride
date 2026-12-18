@@ -7,8 +7,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/** Llama a la API de Gemini con la clave del usuario. Prueba varios modelos hasta dar con uno gratis. */
-internal class GeminiClient(private val ctx: Context, private val key: String, private val status: (String) -> Unit) {
+/**
+ * Llama a la API de Gemini con las claves del usuario. Prueba varios modelos hasta dar con uno gratis.
+ * Si una clave llega a su límite, sigue con la siguiente. Los pasos fáciles van primero a Flash-Lite.
+ */
+internal class GeminiClient(private val ctx: Context, private val keys: List<String>, private val status: (String) -> Unit) {
     class Failure(message: String) : Exception(message)
 
     companion object {
@@ -18,6 +21,7 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
             "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
             "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.5-flash-lite",
         )
+        val liteCandidates = listOf("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
         private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
     }
 
@@ -25,13 +29,20 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
     private enum class Auth { HEADER, QUERY, BEARER }
 
     private var auth: Auth = GeminiKey.auth(ctx)?.let { runCatching { Auth.valueOf(it) }.getOrNull() } ?: Auth.HEADER
+    private var keyIndex = GeminiKey.keyIndex(ctx).let { if (it in keys.indices) it else 0 }
+    private val key get() = keys[keyIndex]
 
-    fun generate(body: JSONObject, stopped: () -> Boolean): JSONObject {
-        val saved = GeminiKey.model(ctx)
-        val order = (listOfNotNull(saved) + candidates).distinct()
+    private fun nextKey(tried: Set<Int>): Int? =
+        (1 until keys.size).map { (keyIndex + it) % keys.size }.firstOrNull { it !in tried }
+
+    fun generate(body: JSONObject, stopped: () -> Boolean, light: Boolean = false): JSONObject {
+        if (keys.isEmpty()) throw Failure("Primero guarda tu clave de Gemini en la app.")
+        val saved = if (light) GeminiKey.liteModel(ctx) else GeminiKey.model(ctx)
+        val order = (listOfNotNull(saved) + (if (light) liteCandidates + candidates else candidates)).distinct()
         var lastError = "No encontré un modelo gratis de Gemini que acepte tu clave."
         val triedAuth = mutableSetOf<Auth>()
         var firstAuthError: String? = null
+        val keysTried = mutableSetOf(keyIndex)
         for (model in order) {
             var waits = 0
             var netErrors = 0
@@ -48,19 +59,30 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
                 val detail = listOfNotNull(code.toString(), reason).joinToString(" ")
                 when {
                     code == 200 -> {
-                        if (model != saved) GeminiKey.saveModel(ctx, model)
+                        if (model != saved) { if (light) GeminiKey.saveLiteModel(ctx, model) else GeminiKey.saveModel(ctx, model) }
                         GeminiKey.saveAuth(ctx, auth.name)
+                        GeminiKey.saveKeyIndex(ctx, keyIndex)
                         return JSONObject(text)
                     }
                     GeminiPolicy.isAuthError(code, text) -> {
                         if (firstAuthError == null) firstAuthError = detail
                         triedAuth += auth
                         val next = Auth.values().firstOrNull { it !in triedAuth }
-                            ?: throw Failure(authMessage(firstAuthError!!))
-                        auth = next
-                        status("Google no aceptó la clave así; pruebo otra forma de mandarla…")
+                        if (next != null) {
+                            auth = next
+                            status("Google no aceptó la clave así; pruebo otra forma de mandarla…")
+                        } else {
+                            val other = nextKey(keysTried) ?: throw Failure(authMessage(firstAuthError!!))
+                            keyIndex = other; keysTried += other; triedAuth.clear(); auth = Auth.HEADER
+                            status("Esa clave no entró; pruebo tu clave ${other + 1}…")
+                        }
                     }
-                    code == 429 && !text.contains("limit: 0") && waits < 3 -> {
+                    code == 429 && !GeminiPolicy.modelNotFree(text) && nextKey(keysTried) != null -> {
+                        val other = nextKey(keysTried)!!
+                        keyIndex = other; keysTried += other
+                        status("Esa clave llegó a su límite gratis; sigo con tu clave ${other + 1}…")
+                    }
+                    code == 429 && !GeminiPolicy.modelNotFree(text) && waits < 3 -> {
                         waits++
                         val seconds = GeminiPolicy.retryDelaySeconds(text)
                         status("Llegué al límite gratis de Gemini. Espero $seconds segundos…")
@@ -72,7 +94,8 @@ internal class GeminiClient(private val ctx: Context, private val key: String, p
                     }
                     else -> {
                         lastError = when (code) {
-                            429 -> "Se acabó tu cuota gratis de Gemini por ahora. Intenta más tarde. (Error $detail)"
+                            429 -> "Se acabó tu cuota gratis de Gemini por ahora" +
+                                (if (keys.size > 1) " en tus ${keys.size} claves" else "") + ". Intenta más tarde. (Error $detail)"
                             403 -> "Google no dejó usar tu clave. Revisa que la API de Gemini esté activa en AI Studio. (Error $detail)"
                             404 -> "No encontré un modelo gratis de Gemini que acepte tu clave. (Error $detail)"
                             else -> "Gemini respondió con error $detail."
