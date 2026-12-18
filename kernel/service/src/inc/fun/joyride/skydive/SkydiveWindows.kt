@@ -23,8 +23,10 @@ class SkydiveWindows : AccessibilityService() {
         // Restore Joy if Android killed the previous process before the session could end.
         StartWidget.refresh(this)
         MainActivity.update()
+        inc.`fun`.joyride.gemini.GeminiMic.attach(this)
     }
     override fun onUnbind(intent: Intent): Boolean {
+        inc.`fun`.joyride.gemini.GeminiMic.detach()
         dismissEndAlert()
         binding = null
         instance = null

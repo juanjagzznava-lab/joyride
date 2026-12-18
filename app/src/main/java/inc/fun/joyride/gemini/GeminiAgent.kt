@@ -71,6 +71,7 @@ internal class GeminiAgent(
 
     fun start() {
         current = this
+        GeminiMic.refresh()
         panel.show()
         main.post {
             tts = TextToSpeech(ax) { ok -> if (ok == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("es-MX") }
@@ -126,6 +127,7 @@ internal class GeminiAgent(
         }
         panel.hide(6_000)
         if (current === this) current = null
+        main.postDelayed({ GeminiMic.refresh() }, 6_500)
     }
 
     // ---------- Ver la pantalla ----------

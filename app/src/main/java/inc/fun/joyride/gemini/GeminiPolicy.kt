@@ -67,4 +67,14 @@ internal object GeminiPolicy {
             errorBody.contains("API_KEY_ANDROID_APP_BLOCKED")
         else -> false
     }
+
+    private val stopWords = setOf("para", "parale", "detente", "deten", "detenla", "alto", "cancela", "cancelar",
+        "cancelalo", "basta", "stop", "ya", "espera", "quieta", "quieto")
+
+    /** "para", "detente", "Joy, ya para"… Solo frases cortas, para no confundir "abre YouTube para ver…". */
+    fun isStopCommand(said: String): Boolean {
+        val words = plain(said).replace(Regex("[^a-z ]"), " ").split(' ').filter { it.isNotBlank() && it != "joy" }
+        return words.isNotEmpty() && words.size <= 3 && words.any { it in stopWords } &&
+            words.all { it in stopWords || it in setOf("ya", "por", "favor", "porfa", "oye") }
+    }
 }

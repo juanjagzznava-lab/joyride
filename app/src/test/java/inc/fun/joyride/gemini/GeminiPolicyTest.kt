@@ -63,4 +63,11 @@ class GeminiPolicyTest {
         assertEquals("NOT_FOUND", GeminiPolicy.errorReason("""{"error":{"code":404,"status":"NOT_FOUND"}}"""))
         assertNull(GeminiPolicy.errorReason("nada"))
     }
+
+    @Test fun stopCommands() {
+        for (s in listOf("para", "Para.", "Detente", "Joy, para", "ya para", "Alto", "cancela", "stop", "para por favor"))
+            assertTrue(s, GeminiPolicy.isStopCommand(s))
+        for (s in listOf("abre YouTube para ver recetas", "para qué sirve esto", "manda un mensaje", "", "busca paracetamol"))
+            assertFalse(s, GeminiPolicy.isStopCommand(s))
+    }
 }

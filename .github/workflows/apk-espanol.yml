@@ -35,14 +35,38 @@ jobs:
           yes | "$sdk" --licenses > /dev/null
           "$sdk" "platforms;android-37" "build-tools;37.0.0" || echo "Gradle bajará lo que falte"
 
-      - name: Llave de firma nueva (solo vive en este run)
+      # La llave de firma se guarda en la caché de Actions de esta rama para que cada APK nuevo
+      # se instale encima del anterior sin desinstalar. Si la caché se borra (7 días sin compilar), se crea otra.
+      - name: Recuperar llave de firma
+        id: firma
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/firma
+          key: firma-${{ github.ref_name }}-v1
+
+      - name: Crear llave de firma (solo si no había)
+        if: steps.firma.outputs.cache-hit != 'true'
         run: |
+          mkdir -p "$RUNNER_TEMP/firma"
           pw=$(openssl rand -hex 24)
           echo "::add-mask::$pw"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/release.p12" -storetype PKCS12 \
+          keytool -genkeypair -keystore "$RUNNER_TEMP/firma/release.p12" -storetype PKCS12 \
             -alias skydroid -keyalg RSA -keysize 4096 -validity 10000 \
             -dname "CN=Joyride ES" -storepass "$pw" -keypass "$pw"
-          echo "SKYDROID_STORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          printf '%s' "$pw" > "$RUNNER_TEMP/firma/pw"
+
+      - name: Guardar llave de firma
+        if: steps.firma.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/firma
+          key: firma-${{ github.ref_name }}-v1
+
+      - name: Usar llave de firma
+        run: |
+          pw=$(cat "$RUNNER_TEMP/firma/pw")
+          echo "::add-mask::$pw"
+          echo "SKYDROID_STORE=$RUNNER_TEMP/firma/release.p12" >> "$GITHUB_ENV"
           echo "SKYDROID_PASSWORD=$pw" >> "$GITHUB_ENV"
 
       - name: Pruebas unitarias
@@ -63,7 +87,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat "entrega/$APK_NAME.apk.sha256" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          rm -f "$RUNNER_TEMP/release.p12"
+          "$bt/apksigner" verify --print-certs "$out/app-release.apk" | grep -i "SHA-256 digest" | head -1 | sed "s/^/Firma: /" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Mostrar errores de compilación
         if: failure()

@@ -56,10 +56,12 @@ internal class GeminiPanel(private val ax: AccessibilityService, private val onS
             maxLines = 4
         }
         val stop = button("Detener", 0xFFB3261E.toInt()) { reply(false); onStop() }
+        val mic = button("🎤", 0xFF2A2A2E.toInt()) { GeminiMic.listen() }.apply { contentDescription = "Hablarle a Joy (di «para» para detenerla)" }
         val top = LinearLayout(ax).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(mic, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(6) })
             addView(stop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)))
         }
         val yes = button("Sí, hazlo", 0xFF2E7D32.toInt()) { reply(true) }

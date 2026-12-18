@@ -25,6 +25,17 @@ import org.json.JSONObject
 
 /** Pantalla principal de Joyride Gemini: clave, controles y la tarea. */
 class GeminiActivity : ComponentActivity() {
+    companion object {
+        const val ASK_MIC = "pedir_micro"
+    }
+
+    private lateinit var micStatus: TextView
+    private lateinit var micToggle: Button
+
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        refresh()
+        toast(if (ok) "Listo. Toca el botón 🎤 flotante y dile qué hacer." else "Sin el permiso de micrófono no puedo escucharte fuera de la app.")
+    }
     private lateinit var keyStatus: TextView
     private lateinit var keyInput: EditText
     private lateinit var controlsStatus: TextView
@@ -101,7 +112,18 @@ class GeminiActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
 
-        add(label("3. ¿Qué quieres que haga?", 18f, bold = true), 24)
+        add(label("3. Hablarle con la pantalla prendida", 18f, bold = true), 24)
+        add(label("Con los Controles activos aparece un botón 🎤 flotante a la orilla. Tócalo y di qué quieres que haga, desde cualquier app. Di «para» o «detente» para pararla. Solo escucha cuando lo tocas. Arrástralo para moverlo; déjalo presionado para abrir esta app.", 14f, color = 0xFFBBBBBB.toInt()))
+        micStatus = label("", 14f, color = 0xFFBBBBBB.toInt())
+        add(micStatus, 0)
+        add(button("Dar permiso de micrófono") { askMic.launch(android.Manifest.permission.RECORD_AUDIO) })
+        micToggle = button("") {
+            GeminiMic.setEnabled(this, !GeminiMic.enabled(this))
+            refresh()
+        }
+        add(micToggle)
+
+        add(label("4. O escríbelo aquí", 18f, bold = true), 24)
         taskInput = field("Ej.: abre YouTube y busca recetas de pozole",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES).apply {
             minLines = 2
@@ -116,6 +138,19 @@ class GeminiActivity : ComponentActivity() {
         add(label("Ojo: en la capa gratis, Google puede usar lo que mandas (capturas de tu pantalla y tus instrucciones) para mejorar sus productos. No la uses con cosas privadas.", 12f, color = 0xFF8A8A8E.toInt()), 24)
 
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.BLACK); addView(column) })
+        maybeAskMic(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        maybeAskMic(intent)
+    }
+
+    private fun maybeAskMic(intent: Intent?) {
+        if (intent?.getBooleanExtra(ASK_MIC, false) == true) {
+            intent.removeExtra(ASK_MIC)
+            askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     override fun onResume() {
@@ -130,6 +165,9 @@ class GeminiActivity : ComponentActivity() {
         } else "Todavía no tienes clave guardada."
         controlsStatus.text = if (SkydiveWindows.instance != null) "Controles de Joyride Gemini: activos."
         else "Controles de Joyride Gemini: apagados. Ve a Accesibilidad > Apps instaladas y actívalos."
+        val micOk = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        micStatus.text = if (micOk) "Permiso de micrófono: dado." else "Permiso de micrófono: falta."
+        micToggle.text = if (GeminiMic.enabled(this)) "Ocultar el botón 🎤 flotante" else "Mostrar el botón 🎤 flotante"
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
