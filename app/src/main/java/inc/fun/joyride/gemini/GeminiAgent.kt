@@ -10,7 +10,6 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.view.Display
 import android.view.WindowManager
@@ -20,7 +19,6 @@ import inc.`fun`.joyride.skydive.SkydiveWindows
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -32,9 +30,11 @@ import java.util.concurrent.TimeUnit
 internal class GeminiAgent(
     private val ax: SkydiveWindows,
     private val task: String,
-    private val offline: Boolean,
+    private var offline: Boolean,
     private val keys: List<String>,
     private val log: (String) -> Unit,
+    /** Pasos grabados de un atajo (o de «repite lo último») para hacerlos sin preguntarle a la IA. */
+    private val replay: List<JSONObject> = emptyList(),
 ) {
     companion object {
         @Volatile var current: GeminiAgent? = null
@@ -90,16 +90,15 @@ internal class GeminiAgent(
     private val pointer = JoyPointer(ax)
     private var askedForImage = false
     private val history = ArrayList<String>()
-    private var tts: TextToSpeech? = null
     private var lastRequest = 0L
+    /** Lo que Joy hizo, para poder repetirlo o guardarlo como atajo. */
+    private val recorded = ArrayList<JSONObject>()
+    private var finishedOk = false
 
     fun start() {
         current = this
         GeminiMic.refresh()
         panel.show()
-        main.post {
-            tts = TextToSpeech(ax) { ok -> if (ok == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("es-MX") }
-        }
         Thread({ run() }, "joyride-gemini").start()
     }
 
@@ -116,7 +115,7 @@ internal class GeminiAgent(
     private fun run() {
         var final: String
         try {
-            final = if (offline) runLocal() else runOnline()
+            final = if (replay.isNotEmpty()) runReplay() ?: think() else think()
         } catch (e: GeminiClient.Failure) {
             final = e.message ?: "Algo falló con Gemini."
         } catch (e: LocalModel.Failure) {
@@ -129,13 +128,113 @@ internal class GeminiAgent(
         pointer.hide()
         if (offline) LocalModel.releaseLater()
         status(final)
-        main.post {
-            tts?.speak(final, TextToSpeech.QUEUE_FLUSH, null, "joy-final")
-            main.postDelayed({ tts?.shutdown(); tts = null }, 15_000)
-        }
+        JoyVoice.say(ax, final)
+        if (final != "Detenido.") JoyMemory.add(ax, task, final, if (finishedOk) recorded else emptyList(), finishedOk)
         panel.hide(6_000)
         if (current === this) current = null
         main.postDelayed({ GeminiMic.refresh() }, 6_500)
+    }
+
+    /** Piensa con Gemini o con el modelo del celular. Si se va el internet a media tarea, sigue sin internet. */
+    private fun think(): String {
+        if (offline) {
+            if (!LocalModel.ready(ax)) throw Fail("El atajo se atoró y sin internet no tengo el modelo para seguir.")
+            return runLocal()
+        }
+        if (keys.isEmpty()) throw Fail("El atajo se atoró y no tengo con qué pensar (falta tu clave o el modelo sin internet).")
+        return try {
+            runOnline()
+        } catch (e: GeminiClient.Failure) {
+            if (!e.network || JoySettings.mode(ax) != JoySettings.AUTO || !LocalModel.ready(ax) || stopped) throw e
+            status("Se fue el internet. Sigo sin internet.")
+            history += "se fue el internet; sigo sin internet"
+            offline = true
+            runLocal()
+        }
+    }
+
+    /** Repite los pasos grabados. Regresa el mensaje final, o null si un paso ya no cuadra (entonces sigue la IA). */
+    private fun runReplay(): String? {
+        for ((i, step) in replay.withIndex()) {
+            if (stopped) return "Detenido."
+            status("Atajo: paso ${i + 1} de ${replay.size}")
+            val f = step.optString("f")
+            val args = JSONObject().put("motivo", "atajo").put("accion_delicada", step.optBoolean("delicada"))
+            var screen = capture(withImage = false)
+            when (f) {
+                "tocar", "mantener_presionado", "escribir" -> {
+                    val label = step.optString("label")
+                    var element = if (label.isEmpty()) null else find(screen, label)
+                    var tries = 0
+                    while (element == null && label.isNotEmpty() && tries++ < 5) {
+                        Thread.sleep(1000)
+                        if (stopped) return "Detenido."
+                        screen = capture(withImage = false)
+                        element = find(screen, label)
+                    }
+                    when {
+                        element != null -> args.put("elemento", element.n)
+                        label.isNotEmpty() -> return stuck(i, "no encontré «$label»")
+                        f != "escribir" -> args.put("x", step.optInt("x")).put("y", step.optInt("y"))
+                    }
+                    if (f == "escribir") args.put("texto", step.optString("texto"))
+                }
+                "deslizar" -> for (k in listOf("desde_x", "desde_y", "hasta_x", "hasta_y")) args.put(k, step.optInt(k))
+                "abrir_app" -> args.put("nombre", step.optString("nombre"))
+                "esperar" -> args.put("segundos", step.optInt("segundos", 2))
+            }
+            val before = history.size
+            act(f, args, screen)?.let { return it }
+            if (history.size > before && history.last().let { "falló" in it || it.startsWith("no ") || "bloqueada" in it }) return stuck(i, history.last())
+            Thread.sleep(1000)
+        }
+        finishedOk = true
+        return "Listo, repetí los ${replay.size} pasos."
+    }
+
+    private fun stuck(i: Int, why: String): String? {
+        status("El atajo cambió en el paso ${i + 1}. Sigo pensando…")
+        history += "seguí pasos grabados y en el paso ${i + 1} $why; termina la tarea desde aquí"
+        return null
+    }
+
+    private fun find(screen: Screen, label: String): Element? {
+        val want = GeminiPolicy.words(label)
+        if (want.isEmpty()) return null
+        return screen.elements.firstOrNull { GeminiPolicy.words(it.label) == want }
+            ?: screen.elements.firstOrNull { GeminiPolicy.words(it.label).startsWith(want) }
+    }
+
+    private fun record(f: String, vararg pairs: Pair<String, Any?>) {
+        val o = JSONObject().put("f", f)
+        for ((k, v) in pairs) if (v != null) o.put(k, v)
+        recorded += o
+    }
+
+    /** Si es el botón de enviar de WhatsApp: (a quién, qué mensaje). */
+    private fun whatsAppSend(screen: Screen, px: Float, py: Float, label: String?): Pair<String, String>? {
+        if (!GeminiPolicy.isWhatsApp(screen.pkg)) return null
+        val under = screen.elements.filter { it.bounds.contains(px.toInt(), py.toInt()) }
+            .minByOrNull { it.bounds.width().toLong() * it.bounds.height() }
+        val id = under?.node?.viewIdResourceName.orEmpty()
+        if (!id.endsWith(":id/send") && !GeminiPolicy.isSendLabel(label)) return null
+        return whatsAppDetails(screen.pkg)
+    }
+
+    private fun whatsAppDetails(pkg: String): Pair<String, String> {
+        val root = ax.rootInActiveWindow
+        fun text(id: String) = try {
+            root?.findAccessibilityNodeInfosByViewId("$pkg:id/$id")?.firstOrNull()?.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (e: RuntimeException) { null }
+        val to = text("conversation_contact_name") ?: "este chat"
+        val msg = text("entry") ?: "un mensaje que no pude leer (puede ser foto, audio o reenvío)"
+        return to to msg.take(300)
+    }
+
+    /** Antes de mandar un WhatsApp: te lo lee en voz alta y espera que toques Sí (hablar no cuenta). */
+    private fun confirmWhatsApp(to: String, msg: String): Boolean {
+        JoyVoice.sayAlways(ax, "Voy a mandarle por WhatsApp a $to: $msg. Toca Sí en la barrita para enviarlo.")
+        return panel.confirm("WhatsApp a «$to»: «${msg.take(120)}». ¿Lo envío? Toca Sí o No.")
     }
 
     private fun runOnline(): String {
@@ -368,21 +467,35 @@ internal class GeminiAgent(
     private fun act(name: String, args: JSONObject, screen: Screen): String? {
         val why = args.optString("motivo").take(80)
         when (name) {
-            "terminar" -> return args.optString("mensaje").ifBlank { "Listo." }
+            "terminar" -> { finishedOk = true; return args.optString("mensaje").ifBlank { "Listo." } }
             "ver_pantalla" -> { askedForImage = true; history += "pedí ver la pantalla ($why)" }
             "esperar" -> {
                 status("Esperando…")
-                Thread.sleep(args.optInt("segundos", 2).coerceIn(1, 5) * 1000L)
+                val secs = args.optInt("segundos", 2).coerceIn(1, 5)
+                Thread.sleep(secs * 1000L)
                 history += "esperé"
+                record("esperar", "segundos" to secs)
             }
-            "atras" -> { status("Atrás"); ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); history += "atrás ($why)" }
-            "inicio" -> { status("Inicio"); ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); history += "inicio ($why)" }
-            "abrir_app" -> history += openApp(args.optString("nombre"))
+            "atras" -> { status("Atrás"); ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); history += "atrás ($why)"; record("atras") }
+            "inicio" -> { status("Inicio"); ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); history += "inicio ($why)"; record("inicio") }
+            "abrir_app" -> {
+                val name = args.optString("nombre")
+                val done = openApp(name)
+                history += done
+                if (done.startsWith("abrí")) record("abrir_app", "nombre" to name)
+            }
             "tocar", "mantener_presionado" -> {
                 val (px, py, label) = point(args, screen) ?: run { history += "$name falló: elemento o punto inválido"; return null }
                 val long = name == "mantener_presionado"
                 pointer.show(px, py, label, waitMs = 0)
-                if (args.optBoolean("accion_delicada") || GeminiPolicy.risky(label) || GeminiPolicy.risky(why)) {
+                val delicate = args.optBoolean("accion_delicada") || GeminiPolicy.risky(label) || GeminiPolicy.risky(why)
+                val wa = if (long) null else whatsAppSend(screen, px, py, label)
+                if (wa != null) {
+                    if (!confirmWhatsApp(wa.first, wa.second)) {
+                        pointer.hide()
+                        return "No lo envié, porque no lo aprobaste."
+                    }
+                } else if (delicate) {
                     val what = if (long) "mantener presionado" else "tocar"
                     if (!panel.confirm("¿Me dejas $what «${label ?: "ese punto"}»? (la flecha amarilla marca dónde) $why")) {
                         pointer.hide()
@@ -395,6 +508,9 @@ internal class GeminiAgent(
                 Thread.sleep(60)
                 val ok = gesture(Path().apply { moveTo(px, py) }, if (long) 800 else 60)
                 history += "${if (long) "mantuve" else "toqué"} ${label ?: "($px,$py)"}${if (ok) "" else " (falló)"} ($why)"
+                if (ok) record(name, "label" to (label?.takeUnless { it.startsWith("(") } ?: ""),
+                    "x" to GeminiPolicy.toScale(px.toInt(), screen.width), "y" to GeminiPolicy.toScale(py.toInt(), screen.height),
+                    "delicada" to (delicate || wa != null))
             }
             "deslizar" -> {
                 val x1 = GeminiPolicy.toPx(args.optInt("desde_x"), screen.width)
@@ -407,6 +523,8 @@ internal class GeminiAgent(
                 Thread.sleep(60)
                 val ok = gesture(Path().apply { moveTo(x1, y1); lineTo(x2, y2) }, 400)
                 history += "deslicé${if (ok) "" else " (falló)"} ($why)"
+                if (ok) record("deslizar", "desde_x" to args.optInt("desde_x"), "desde_y" to args.optInt("desde_y"),
+                    "hasta_x" to args.optInt("hasta_x"), "hasta_y" to args.optInt("hasta_y"))
             }
             "escribir" -> return type(args, screen, why)
             "tecla_enter" -> {
@@ -414,10 +532,14 @@ internal class GeminiAgent(
                     ?: run { history += "enter falló: no hay campo activo"; return null }
                 val hint = "${field.hintText ?: ""} ${field.viewIdResourceName ?: ""}".lowercase()
                 val search = "search" in hint || "buscar" in hint || "busca" in hint
-                if ((args.optBoolean("accion_delicada") || !search) && !panel.confirm("¿Presiono Enter? Puede enviar lo escrito. $why"))
+                if (GeminiPolicy.isWhatsApp(screen.pkg) && !search) {
+                    val (to, msg) = whatsAppDetails(screen.pkg)
+                    if (!confirmWhatsApp(to, msg)) return "No lo envié, porque no lo aprobaste."
+                } else if ((args.optBoolean("accion_delicada") || !search) && !panel.confirm("¿Presiono Enter? Puede enviar lo escrito. $why"))
                     return "No lo hice, porque no lo aprobaste."
                 val ok = field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                 history += "enter${if (ok) "" else " (falló)"} ($why)"
+                if (ok) record("tecla_enter", "delicada" to true)
             }
             else -> history += "función desconocida: $name"
         }
@@ -460,6 +582,8 @@ internal class GeminiAgent(
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         })
         history += "escribí «${text.take(40)}»${if (ok) "" else " (falló)"} ($why)"
+        val fieldLabel = screen.elements.firstOrNull { it.n == args.optInt("elemento", 0) }?.label?.takeUnless { it.startsWith("(") } ?: ""
+        if (ok) record("escribir", "label" to fieldLabel, "texto" to text, "delicada" to args.optBoolean("accion_delicada"))
         return null
     }
 

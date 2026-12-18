@@ -29,6 +29,23 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- «Ok Google, abre Joy escucha», botón lateral (asistente digital) o botón de audífonos: escucha y se cierra. -->
+        <activity android:name=".gemini.JoyListenActivity" android:exported="true" android:label="Joy escucha"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true"
+            android:taskAffinity="" android:launchMode="singleInstance" android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+        </activity>
         <!-- La versión con ChatGPT (Skydive) sigue en el código, pero ya no se abre desde el ícono. -->
         <activity android:name=".MainActivity" android:exported="false" android:launchMode="singleTask"/>
         <activity-alias android:name="${applicationId}.WidgetStart"

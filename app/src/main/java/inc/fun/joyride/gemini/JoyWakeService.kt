@@ -29,6 +29,7 @@ import org.vosk.android.SpeechService
 class JoyWakeService : Service() {
     companion object {
         private const val STOP = "apagar"
+        private const val RESUME = "reanudar"
         private var instance: JoyWakeService? = null
 
         fun start(ctx: Context): Boolean = try {
@@ -38,6 +39,12 @@ class JoyWakeService : Service() {
         fun stop(ctx: Context) { try { ctx.stopService(Intent(ctx, JoyWakeService::class.java)) } catch (_: Exception) {} }
 
         val running get() = instance != null
+
+        /** Cambiaste «solo cargando» o los minutos: vuelve a revisar. */
+        fun settingsChanged() {
+            val s = instance ?: return
+            s.main.post { s.sleeping = false; s.pause(); s.resume(); s.updateNote() }
+        }
 
         /** El micrófono lo usa otra cosa (Joy te está escuchando la orden): pausa o reanuda. Hilo principal. */
         fun hold(on: Boolean) {
@@ -52,11 +59,63 @@ class JoyWakeService : Service() {
     private var recognizer: Recognizer? = null
     private var held = false
     private var loading = false
+    /** En pausa por no usarse N minutos; se reactiva al desbloquear o con Reanudar. */
+    private var sleeping = false
+    private val idle = Runnable {
+        sleeping = true
+        pause()
+        updateNote()
+    }
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (i.action == Intent.ACTION_SCREEN_OFF) pause() else resume()
+            when (i.action) {
+                Intent.ACTION_SCREEN_OFF, Intent.ACTION_POWER_DISCONNECTED -> { pause(); updateNote() }
+                Intent.ACTION_USER_PRESENT -> { sleeping = false; resume(); updateNote() }
+                else -> { resume(); updateNote() }
+            }
         }
+    }
+
+    private fun charging(): Boolean = try {
+        getSystemService(android.os.BatteryManager::class.java).isCharging ||
+            (registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+                ?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    } catch (e: Exception) { true }
+
+    private fun buildNote(): Notification {
+        val channelId = "joy_wake"
+        val off = PendingIntent.getService(this, 7, Intent(this, JoyWakeService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 8, Intent(this, GeminiActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val (title, text) = when {
+            JoySettings.wakeChargingOnly(this) && !charging() -> "«Oye Joya» espera el cargador" to "Solo escucha mientras el celular está cargando."
+            sleeping -> "«Oye Joya» en pausa para ahorrar batería" to "Se reactiva al desbloquear el celular o con Reanudar."
+            else -> "Joy está atenta a «Oye Joya»" to "Solo con la pantalla prendida. Gasta batería: apágalo si no lo usas."
+        }
+        val b = Notification.Builder(this, channelId)
+            .setSmallIcon(R.drawable.notification_cursor)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+        if (sleeping) {
+            val again = PendingIntent.getService(this, 9, Intent(this, JoyWakeService::class.java).setAction(RESUME), PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(Notification.Action.Builder(null, "Reanudar", again).build())
+        }
+        b.addAction(Notification.Action.Builder(null, "Apagar", off).build())
+        return b.build()
+    }
+
+    private fun updateNote() {
+        if (instance !== this) return
+        try { getSystemService(NotificationManager::class.java).notify(4, buildNote()) } catch (_: Exception) {}
+    }
+
+    private fun armIdle() {
+        main.removeCallbacks(idle)
+        val min = JoySettings.wakeIdleMin(this)
+        if (min > 0) main.postDelayed(idle, min * 60_000L)
     }
 
     override fun onBind(intent: Intent?) = null
@@ -67,18 +126,13 @@ class JoyWakeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == RESUME) {
+            sleeping = false
+            if (instance === this) { resume(); updateNote(); return START_NOT_STICKY }
+        }
         val channel = NotificationChannel("joy_wake", "Oye Joya", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        val off = PendingIntent.getService(this, 7, Intent(this, JoyWakeService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        val open = PendingIntent.getActivity(this, 8, Intent(this, GeminiActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val note = Notification.Builder(this, channel.id)
-            .setSmallIcon(R.drawable.notification_cursor)
-            .setContentTitle("Joy está atenta a «Oye Joya»")
-            .setContentText("Solo con la pantalla prendida. Gasta batería: apágalo si no lo usas.")
-            .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Apagar", off).build())
-            .setOngoing(true)
-            .build()
+        val note = buildNote()
         try {
             startForeground(4, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
@@ -92,6 +146,7 @@ class JoyWakeService : Service() {
             instance = this
             registerReceiver(screen, IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED)
             }, Context.RECEIVER_NOT_EXPORTED)
         }
         resume()
@@ -99,7 +154,8 @@ class JoyWakeService : Service() {
     }
 
     private fun usable(): Boolean = getSystemService(PowerManager::class.java).isInteractive &&
-        !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
+        !sleeping && (!JoySettings.wakeChargingOnly(this) || charging())
 
     private fun resume() {
         if (instance !== this || held || speech != null || loading || !usable() || !JoySettings.wake(this)) return
@@ -115,6 +171,7 @@ class JoyWakeService : Service() {
                     val r = Recognizer(model, 16000f, "[\"${GeminiPolicy.WAKE_PHRASE}\", \"[unk]\"]")
                     recognizer = r
                     speech = SpeechService(r, 16000f).also { it.startListening(listener) }
+                    armIdle()
                 } catch (e: Throwable) {
                     pause()
                     main.postDelayed({ resume() }, 5000)
@@ -124,6 +181,7 @@ class JoyWakeService : Service() {
     }
 
     private fun pause() {
+        main.removeCallbacks(idle)
         try { speech?.stop(); speech?.shutdown() } catch (_: Throwable) {}
         speech = null
         try { recognizer?.close() } catch (_: Throwable) {}

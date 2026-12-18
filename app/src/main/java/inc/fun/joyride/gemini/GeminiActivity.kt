@@ -40,6 +40,12 @@ class GeminiActivity : ComponentActivity() {
     private lateinit var voskButton: Button
     private lateinit var wakeToggle: Button
     private lateinit var arrowToggle: Button
+    private lateinit var speakToggle: Button
+    private lateinit var openToggle: Button
+    private lateinit var assistantStatus: TextView
+    private lateinit var chargingToggle: Button
+    private lateinit var idleToggle: Button
+    private lateinit var memoryView: TextView
     private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() { refresh(); ticker.postDelayed(this, 2000) }
@@ -189,8 +195,31 @@ class GeminiActivity : ComponentActivity() {
             }
         }
         add(wakeToggle)
+        chargingToggle = button("") {
+            JoySettings.setWakeChargingOnly(this, !JoySettings.wakeChargingOnly(this)); JoyWakeService.settingsChanged(); refresh()
+        }
+        add(chargingToggle)
+        idleToggle = button("") {
+            val choices = JoySettings.IDLE_CHOICES
+            val now = choices.indexOf(JoySettings.wakeIdleMin(this))
+            JoySettings.setWakeIdleMin(this, choices[(now + 1) % choices.size]); JoyWakeService.settingsChanged(); refresh()
+        }
+        add(idleToggle)
         arrowToggle = button("") { JoySettings.setArrow(this, !JoySettings.arrow(this)); refresh() }
         add(arrowToggle)
+        speakToggle = button("") { JoySettings.setSpeak(this, !JoySettings.speak(this)); refresh() }
+        add(speakToggle)
+
+        add(label("Abrir a Joy sin tocar la pantalla", 16f, bold = true), 16)
+        add(label("• Di «Ok Google, abre Joy escucha»: se abre y te escucha de una vez.\n• O hazla tu asistente: Ajustes > Aplicaciones > Aplicaciones predeterminadas > Asistente digital > Joyride Gemini. Luego en Funciones avanzadas > Botón lateral > Mantener presionado, elige Asistente digital. Ojo: así «Ok Google» deja de abrirse con el botón.", 13f, color = 0xFF8A8A8E.toInt()))
+        assistantStatus = label("", 14f, color = 0xFFBBBBBB.toInt())
+        add(assistantStatus)
+        add(button("Abrir apps predeterminadas") {
+            try { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+            catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        })
+        openToggle = button("") { JoySettings.setListenOnOpen(this, !JoySettings.listenOnOpen(this)); refresh() }
+        add(openToggle)
 
         add(label("6. O escríbelo aquí", 18f, bold = true), 24)
         taskInput = field("Ej.: abre YouTube y busca recetas de pozole",
@@ -204,15 +233,30 @@ class GeminiActivity : ComponentActivity() {
         add(button("Detener") { GeminiAgent.current?.stop(); toast("Detenido.") })
         logView = label("", 13f, color = 0xFF9A9A9E.toInt())
         add(logView, 16)
+        add(label("7. Atajos e historial", 18f, bold = true), 24)
+        add(label("Después de una tarea, di «guarda esto como café». Luego di «café» (o «atajo café») y Joy repite los pasos; si algo cambió en la pantalla, la IA termina. Di «repite lo último» para hacer otra vez lo anterior. «Borra el atajo café» lo quita. Los pasos de enviar, pagar o borrar te vuelven a pedir Sí. No guarda contraseñas ni códigos. Todo se queda solo en este celular.", 13f, color = 0xFF8A8A8E.toInt()))
+        memoryView = label("", 13f, color = 0xFFBBBBBB.toInt())
+        add(memoryView)
+        add(button("Borrar historial") { JoyMemory.clearHistory(this); refresh(); toast("Borré el historial.") })
+        add(button("Borrar todos los atajos") { JoyMemory.clearShortcuts(this); refresh(); toast("Borré los atajos.") })
         add(label("Ojo: con internet, en la capa gratis Google puede usar lo que mandas (el texto de tu pantalla, a veces una captura, y tus instrucciones) para mejorar sus productos. No la uses con cosas privadas. Sin internet, nada sale del celular.", 12f, color = 0xFF8A8A8E.toInt()), 24)
 
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.BLACK); addView(column) })
         maybeAskMic(intent)
+        if (savedInstanceState == null) maybeListenOnOpen(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         maybeAskMic(intent)
+        maybeListenOnOpen(intent)
+    }
+
+    /** «Ok Google, abre Joyride Gemini»: si lo prendiste, empieza a escucharte al abrir. */
+    private fun maybeListenOnOpen(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_MAIN || !JoySettings.listenOnOpen(this)) return
+        if (SkydiveWindows.instance == null) return
+        GeminiMic.listen()
     }
 
     private fun maybeAskMic(intent: Intent?) {
@@ -290,6 +334,18 @@ class GeminiActivity : ComponentActivity() {
             else -> "Bajar la voz sin internet (${JoyVosk.SIZE_TEXT})"
         }
         wakeToggle.text = if (JoySettings.wake(this)) "«Oye Joya»: prendido (tocar para apagar)" else "«Oye Joya»: apagado (tocar para prender)"
+        val idle = JoySettings.wakeIdleMin(this)
+        chargingToggle.text = if (JoySettings.wakeChargingOnly(this)) "«Oye Joya» solo cargando: sí" else "«Oye Joya» solo cargando: no"
+        idleToggle.text = if (idle == 0) "Pausar «Oye Joya» sin uso: nunca" else "Pausar «Oye Joya» tras $idle min sin uso"
+        speakToggle.text = if (JoySettings.speak(this)) "Joy habla en voz alta: sí" else "Joy habla en voz alta: no"
+        openToggle.text = if (JoySettings.listenOnOpen(this)) "Escuchar al abrir esta app: sí" else "Escuchar al abrir esta app: no"
+        val roles = getSystemService(android.app.role.RoleManager::class.java)
+        val isAssistant = try { roles?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true } catch (e: Exception) { false }
+        assistantStatus.text = if (isAssistant) "Joy es tu asistente digital." else "Joy no es tu asistente digital (opcional)."
+        val names = JoyMemory.shortcutNames(this)
+        val recent = JoyMemory.history(this).take(5)
+        memoryView.text = (if (names.isEmpty()) "Atajos: ninguno todavía." else "Atajos: " + names.joinToString(", ")) +
+            "\n" + (if (recent.isEmpty()) "Historial: vacío." else "Lo último:\n" + recent.joinToString("\n") { "• ${it.task.take(60)}${if (it.ok) "" else " (no terminó)"}" })
         arrowToggle.text = if (JoySettings.arrow(this)) "Flecha que marca dónde toca: sí" else "Flecha que marca dónde toca: no"
     }
 

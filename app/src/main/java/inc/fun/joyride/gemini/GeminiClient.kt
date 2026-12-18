@@ -12,7 +12,7 @@ import java.net.URLEncoder
  * Si una clave llega a su límite, sigue con la siguiente. Los pasos fáciles van primero a Flash-Lite.
  */
 internal class GeminiClient(private val ctx: Context, private val keys: List<String>, private val status: (String) -> Unit) {
-    class Failure(message: String) : Exception(message)
+    class Failure(message: String, val network: Boolean = false) : Exception(message)
 
     companion object {
         // Primero los alias que Google mueve al modelo más nuevo; luego modelos con capa gratis.
@@ -51,7 +51,7 @@ internal class GeminiClient(private val ctx: Context, private val keys: List<Str
                 val (code, text) = try {
                     post(model, body)
                 } catch (e: IOException) {
-                    if (++netErrors > 1) throw Failure("No pude conectarme a Gemini. Revisa tu internet.")
+                    if (++netErrors > 1) throw Failure("No pude conectarme a Gemini. Revisa tu internet.", network = true)
                     Thread.sleep(2000)
                     continue
                 }

@@ -128,4 +128,20 @@ class GeminiPolicyTest {
         assertFalse(GeminiPolicy.isWake("[unk]"))
         assertFalse(GeminiPolicy.isWake(""))
     }
+
+    @Test fun memoryCommands() {
+        assertEquals("repetir" to null, GeminiPolicy.memoryCommand("Repite lo último"))
+        assertEquals("repetir" to null, GeminiPolicy.memoryCommand("otra vez, por favor"))
+        assertEquals("guardar" to "cafe", GeminiPolicy.memoryCommand("Guarda esto como café"))
+        assertEquals("guardar" to "mama", GeminiPolicy.memoryCommand("guarda como atajo mamá"))
+        assertEquals("borrar" to "cafe", GeminiPolicy.memoryCommand("borra el atajo café"))
+        assertEquals("atajo" to "cafe", GeminiPolicy.memoryCommand("Atajo café"))
+        assertEquals(null, GeminiPolicy.memoryCommand("abre WhatsApp"))
+        assertTrue(GeminiPolicy.looksSecret("escribe mi contraseña"))
+        assertTrue(GeminiPolicy.looksSecret("pon el PIN 1234"))
+        assertFalse(GeminiPolicy.looksSecret("manda hola a mamá"))
+        assertTrue(GeminiPolicy.isSendLabel("Enviar"))
+        assertFalse(GeminiPolicy.isSendLabel("Enviado"))
+        assertTrue(GeminiPolicy.isWhatsApp("com.whatsapp"))
+    }
 }

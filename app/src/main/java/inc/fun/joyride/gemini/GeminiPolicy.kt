@@ -151,4 +151,40 @@ internal object GeminiPolicy {
         val t = plain(heard).replace(Regex("[^a-z ]"), " ").replace(Regex("\\s+"), " ").trim()
         return t == WAKE_PHRASE || t.endsWith(" $WAKE_PHRASE")
     }
+
+    // ---------- Repetir, atajos y WhatsApp ----------
+
+    /** Minúsculas, sin acentos ni signos, espacios simples. */
+    fun words(s: String): String = plain(s).replace(Regex("[^a-z0-9ñ ]+"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private val please = Regex("\\s*(por favor|porfa|plis)$")
+    private val repeatRx = Regex("^(repite|repitelo|repite lo ultimo|repite eso|repite la ultima|otra vez|hazlo otra vez|haz lo mismo|vuelve a hacerlo|lo mismo)$")
+    private val saveRx = Regex("^(guarda|graba|guardar|crea)( esto| eso| lo ultimo| la ultima)?( como)?( el| un| mi)? atajo (.+)$")
+    private val saveAsRx = Regex("^(guarda|graba) (esto|eso|lo ultimo|la ultima) como (.+)$")
+    private val deleteRx = Regex("^(borra|elimina|quita)( el| mi)? atajo (.+)$")
+    private val runRx = Regex("^(haz |usa |corre |abre )?(el |mi )?atajo (.+)$")
+
+    /** «repite lo último», «guarda esto como café», «borra el atajo café», «atajo café». Null si no es eso. */
+    fun memoryCommand(said: String): Pair<String, String?>? {
+        val t = words(said).replace(please, "").trim()
+        if (t.isEmpty()) return null
+        if (repeatRx.matches(t)) return "repetir" to null
+        saveAsRx.find(t)?.let { return "guardar" to it.groupValues[3].trim() }
+        saveRx.find(t)?.let { return "guardar" to it.groupValues[5].trim() }
+        deleteRx.find(t)?.let { return "borrar" to it.groupValues[3].trim() }
+        runRx.find(t)?.let { return "atajo" to it.groupValues[3].trim() }
+        return null
+    }
+
+    private val secretWords = Regex("(contrasen|password|\\bclave\\b|\\bnip\\b|\\bpin\\b|codigo|cvv|tarjeta|token)")
+
+    /** No se guardan atajos que parezcan llevar contraseñas, códigos o datos de tarjeta. */
+    fun looksSecret(text: String): Boolean = secretWords.containsMatchIn(words(text))
+
+    fun isWhatsApp(pkg: String?) = pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b"
+
+    fun isSendLabel(label: String?): Boolean {
+        val t = words(label ?: "")
+        return t == "enviar" || t == "send" || t == "mandar" || t.startsWith("enviar ") || t.startsWith("send ")
+    }
 }

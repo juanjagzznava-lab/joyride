@@ -22,6 +22,22 @@ internal object JoySettings {
     fun wake(ctx: Context) = prefs(ctx).getBoolean("wake", false)
     fun setWake(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("wake", on).apply()
 
+    fun speak(ctx: Context) = prefs(ctx).getBoolean("speak", true)
+    fun setSpeak(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("speak", on).apply()
+
+    /** Al abrir la app (o «Ok Google, abre Joyride Gemini»), empezar a escuchar. */
+    fun listenOnOpen(ctx: Context) = prefs(ctx).getBoolean("listen_on_open", false)
+    fun setListenOnOpen(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("listen_on_open", on).apply()
+
+    /** «Oye Joya» solo con el cargador conectado. */
+    fun wakeChargingOnly(ctx: Context) = prefs(ctx).getBoolean("wake_charging", false)
+    fun setWakeChargingOnly(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("wake_charging", on).apply()
+
+    /** Minutos sin usar «Oye Joya» antes de pausarlo (0 = nunca). Se reactiva al desbloquear. */
+    val IDLE_CHOICES = intArrayOf(0, 10, 15, 30, 60)
+    fun wakeIdleMin(ctx: Context) = prefs(ctx).getInt("wake_idle", 15)
+    fun setWakeIdleMin(ctx: Context, min: Int) = prefs(ctx).edit().putInt("wake_idle", min).apply()
+
     fun mobileData(ctx: Context) = prefs(ctx).getBoolean("mobile_data", false)
     fun setMobileData(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("mobile_data", on).apply()
 
